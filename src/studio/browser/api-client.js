@@ -51,5 +51,8 @@ export const studioApi = {
   },
   serialize(document) {
     return request(`/api/documents/${document.id}/serialize`, { method: 'POST', body: { revision: document.revision } })
+  },
+  compile(document) {
+    return request(`/api/documents/${document.id}/compile`, { method: 'POST', body: { revision: document.revision } })
   }
 }

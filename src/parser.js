@@ -24,8 +24,19 @@ const SCHEMAS={
   CB7_PRE:{req:['Question'],opt:['Closing']},
   CB7_POST:{req:[],opt:['Closing']}
 }
-function error(ds,code,message,line,column=1,target){
-  ds.push({severity:'error',code,message,line,column,...(target?{target}:{})})
+function error(ds,code,message,line,column=1,target,studioTarget){
+  ds.push({severity:'error',code,message,line,column,...(target?{target}:{}) ,...(studioTarget?{studioTarget}:{})})
+}
+function authoringTarget(n,extra={}){
+  if(!n)return undefined
+  const block=/^CB[1-9]$/.test(n.kind)
+  return {
+    blockId:block?n.id:n.parentId??undefined,
+    ...(!block&&n.id?{nestedId:n.id}:{}),
+    ...(!block&&['LEFT','RIGHT','FOOTER'].includes(n.kind)?{section:n.kind.toLowerCase()}:{}),
+    kind:n.kind,
+    ...extra
+  }
 }
 function hasText(s){return typeof s==='string'&&s.trim().length>0}
 function textOf(entries){
@@ -34,19 +45,20 @@ function textOf(entries){
   while(a.length&&a.at(-1)==='')a.pop()
   return a.join('\n')
 }
-function named(entries,kind,ds){
+function named(entries,kind,ds,n){
   const schema=SCHEMAS[kind],allowed=new Set([...schema.req,...schema.opt]),fields={}
+  const report=(code,message,line,field)=>error(ds,code,message,line,1,undefined,authoringTarget(n,field?{field}:{}))
   for(let i=0;i<entries.length;i++){
     const {text,line}=entries[i]
     if(!text.trim())continue
     const m=text.match(/^([A-Za-z][A-Za-z ]*):(?: ?)(.*)$/)
-    if(!m){error(ds,'BM_FIELD_SYNTAX','Expected a named field in '+kind,line);continue}
+    if(!m){report('BM_FIELD_SYNTAX','Expected a named field in '+kind,line);continue}
     const name=m[1]
     if(text.slice(name.length+1).startsWith('  ')){
-      error(ds,'BM_FIELD_SPACING','Use at most one space after '+name+':',line);continue
+      report('BM_FIELD_SPACING','Use at most one space after '+name+':',line,name);continue
     }
-    if(!allowed.has(name)){error(ds,'BM_FIELD_UNKNOWN','Unknown field "'+name+'" in '+kind,line);continue}
-    if(Object.hasOwn(fields,name)){error(ds,'BM_FIELD_DUPLICATE','Duplicate field "'+name+'" in '+kind,line);continue}
+    if(!allowed.has(name)){report('BM_FIELD_UNKNOWN','Unknown field "'+name+'" in '+kind,line,name);continue}
+    if(Object.hasOwn(fields,name)){report('BM_FIELD_DUPLICATE','Duplicate field "'+name+'" in '+kind,line,name);continue}
     let value=m[2]
     if(value==='|'){
       const multi=[];let j=i+1
@@ -56,25 +68,25 @@ function named(entries,kind,ds){
         else break
       }
       while(multi.length&&multi.at(-1)==='')multi.pop()
-      if(!multi.length)error(ds,'BM_MULTILINE_EMPTY','Multiline field "'+name+'" needs indented content',line)
+      if(!multi.length)report('BM_MULTILINE_EMPTY','Multiline field "'+name+'" needs indented content',line,name)
       value=multi.join('\n');i=j-1
     }
-    if(!hasText(value))error(ds,'BM_FIELD_EMPTY','Field "'+name+'" cannot be empty',line)
+    if(!hasText(value))report('BM_FIELD_EMPTY','Field "'+name+'" cannot be empty',line,name)
     fields[name]=value
     if((name==='Cycle'||name==='Usage Rights Confirmed')&&!['true','false'].includes(value))
-      error(ds,'BM_BOOLEAN_INVALID',name+' must be true or false',line)
+      report('BM_BOOLEAN_INVALID',name+' must be true or false',line,name)
     if(name==='Text Status'&&!['referenceOnly','provided'].includes(value))
-      error(ds,'BM_ENUM_INVALID','Text Status must be referenceOnly or provided',line)
+      report('BM_ENUM_INVALID','Text Status must be referenceOnly or provided',line,name)
     if(name==='Practice Status'&&!['notConfigured','configured'].includes(value))
-      error(ds,'BM_ENUM_INVALID','Practice Status must be notConfigured or configured',line)
+      report('BM_ENUM_INVALID','Practice Status must be notConfigured or configured',line,name)
   }
   for(const key of schema.req)if(!hasText(fields[key]))
-    error(ds,'BM_FIELD_REQUIRED','Missing required '+kind+' field "'+key+'"',entries[0]?.line??1)
+    report('BM_FIELD_REQUIRED','Missing required '+kind+' field "'+key+'"',n?.startLine??entries[0]?.line??1,key)
   return fields
 }
-function scripture(fields,ds,line,target){
+function scripture(fields,ds,line,target,studioTarget){
   validateScriptureConsistency(blockScriptureValue(fields),(code,message)=>
-    error(ds,code,message,line,1,target))
+    error(ds,code,message,line,1,target,studioTarget))
 }
 function childAllowed(parent,child){
   if(!parent)return child==='SCREEN'
@@ -83,22 +95,23 @@ function childAllowed(parent,child){
   return (kinds[parent]??[]).includes(child)
 }
 function headerBody(n,ds){
+  const target=extra=>authoringTarget(n,extra)
   const childIndex=n.parts.findIndex(p=>p.kind==='child')
   const before=childIndex<0?n.parts:n.parts.slice(0,childIndex)
   const after=childIndex<0?[]:n.parts.slice(childIndex).filter(p=>p.kind==='line')
   for(const p of after)if(p.text.trim())
-    error(ds,'BM_BODY_AFTER_NESTED',n.kind+' body must precede nested sections',p.line)
+    error(ds,'BM_BODY_AFTER_NESTED',n.kind+' body must precede nested sections',p.line,1,undefined,target({region:'body'}))
   const entries=before.filter(p=>p.kind==='line')
   const first=entries.findIndex(p=>p.text.trim())
   if(first<0||!/^Title: [^\s]/.test(entries[first].text)){
-    error(ds,'BM_HEADER_TITLE',n.kind+' requires a Title: header',n.startLine)
+    error(ds,'BM_HEADER_TITLE',n.kind+' requires a Title: header',n.startLine,1,undefined,target({field:'Title'}))
     return{title:null,body:textOf(entries)}
   }
   const title=entries[first].text.slice(7)
   const hasSeparator=entries[first+1]?.text===''
-  if(!hasSeparator)error(ds,'BM_HEADER_SEPARATOR',n.kind+' needs a blank line after Title:',entries[first].line)
+  if(!hasSeparator)error(ds,'BM_HEADER_SEPARATOR',n.kind+' needs a blank line after Title:',entries[first].line,1,undefined,target({field:'Title'}))
   const body=textOf(entries.slice(first+(hasSeparator?2:1)))
-  if(!hasText(body))error(ds,'BM_BODY_REQUIRED',n.kind+' needs a nonempty rich-text body',n.startLine)
+  if(!hasText(body))error(ds,'BM_BODY_REQUIRED',n.kind+' needs a nonempty rich-text body',n.startLine,1,undefined,target({region:'body'}))
   return{title,body}
 }
 function nodeToAst(n,ds){
@@ -106,7 +119,7 @@ function nodeToAst(n,ds){
   const children=n.parts.filter(p=>p.kind==='child').map(p=>nodeToAst(p.node,ds))
   const of=kind=>children.filter(c=>c.type===kind)
   const out={type:n.kind,id:n.id??null,line:n.startLine,endLine:n.endLine??null}
-  const requireShape=(test,code,msg)=>{if(!test)error(ds,code,msg,n.startLine)}
+  const requireShape=(test,code,msg)=>{if(!test)error(ds,code,msg,n.startLine,1,undefined,authoringTarget(n))}
   if(n.kind==='SCREEN'){
     const index=n.parts.findIndex(p=>p.kind==='child')
     const pre=(index<0?n.parts:n.parts.slice(0,index)).filter(p=>p.kind==='line')
@@ -128,12 +141,12 @@ function nodeToAst(n,ds){
   }else if(FREE.has(n.kind)){
     requireShape(children.length===0,'BM_PLAIN_NESTED',n.kind+' cannot contain nested sections')
     out.text=textOf(lines)
-    if(!hasText(out.text)&&n.kind!=='FOOTER')error(ds,'BM_BODY_REQUIRED',n.kind+' needs text',n.startLine)
+    if(!hasText(out.text)&&n.kind!=='FOOTER')error(ds,'BM_BODY_REQUIRED',n.kind+' needs text',n.startLine,1,undefined,authoringTarget(n,{region:'body'}))
     if(n.kind==='CB9')out.paragraphs=out.text.split(/\n\s*\n/).filter(hasText)
   }else if(SCHEMAS[n.kind]){
     requireShape(children.length===0,'BM_FIELD_NESTED',n.kind+' cannot contain nested sections')
-    out.fields=named(lines,n.kind,ds)
-    if(n.kind==='CB2'||n.kind==='SCRIPTURE')scripture(out.fields,ds,n.startLine,n.id)
+    out.fields=named(lines,n.kind,ds,n)
+    if(n.kind==='CB2'||n.kind==='SCRIPTURE')scripture(out.fields,ds,n.startLine,n.id,authoringTarget(n))
   }else if(n.kind==='LEFT'||n.kind==='RIGHT'||n.kind==='CB8'){
     const {title,body}=headerBody(n,ds)
     out.title=title;out.body=body
@@ -156,7 +169,7 @@ function nodeToAst(n,ds){
     const post=(last<0?[]:n.parts.slice(last+1)).filter(p=>p.kind==='line')
     const middle=first<0?[]:n.parts.slice(first,last+1).filter(p=>p.kind==='line')
     for(const p of middle)if(p.text.trim())error(ds,'BM_MIXED_STRAY','Unexpected prose between '+childKind+' sections',p.line)
-    const preFields=named(pre,n.kind+'_PRE',ds),postFields=named(post,n.kind+'_POST',ds)
+    const preFields=named(pre,n.kind+'_PRE',ds,n),postFields=named(post,n.kind+'_POST',ds,n)
     out.fields={...preFields,...postFields}
     if(n.kind==='CB6'){
       requireShape(of('STEP').length>=2,'BM_STEP_COUNT','CB6 requires at least two STEP sections')
@@ -222,7 +235,7 @@ export function parseBerryMark(input,{filename='<memory>'}={}){
           if(seen.has(id))error(ds,'BM_ID_DUPLICATE','ID "'+id+'" was used on line '+seen.get(id),line)
           else seen.set(id,line)
         }
-        const n={kind,id,startLine:line,endLine:null,parts:[]}
+        const n={kind,id,parentId:parent?.id??null,startLine:line,endLine:null,parts:[]}
         if(parent)parent.parts.push({kind:'child',node:n,line})
         else roots.push(n)
         stack.push(n)
