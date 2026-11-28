@@ -4,13 +4,25 @@
 
 - Repository: `https://github.com/Bibleberry/BerryMark`
 - Local branch: `feature/studio-authoring-experience`
-- Build 03 baseline: `710ca5133e0db06b47acd0dd32a17afaf71d5141`
+- Original Build 03 prerequisite: `710ca5133e0db06b47acd0dd32a17afaf71d5141`
 - Rich-text checkpoint: `03d1769db883b7e18904d6a04393ad64895c1d5c`
 - Structural-authoring checkpoint: `b204e0dc70daf4e598b38422062b775303419e03`
 - Workspace-usability checkpoint: `bd905bbeff16c3a48172cc2f23f39e5311d1b17b`
-- Final integrated HEAD: use the exact value supplied with the final delivery report and cumulative bundle head listing.
+- Original Build 04 delivered HEAD and cumulative bundle head: `3f6df12fec4656aaa903580d0eb01f801d725d18`.
+- Accepted Build 03 baseline on main: `f66f325d54ebf9e9656c3c6b8943c7b7fb95fd89` ([PR #27](https://github.com/Bibleberry/BerryMark/pull/27), [passing post-merge CI](https://github.com/Bibleberry/BerryMark/actions/runs/46190483471)).
+- Accepted Build 02 merge and first parent of that baseline: `255cc53c08e38f77564792db9cce9e537d20f0a9`.
+- Accepted Build 03 corrective commit and second parent of that baseline: `984d807deb875e8dc8816db23dbfce48663d6352`. Its parent is the original Build 03 prerequisite above.
+- Tested integration checkpoint: `3b983e359fe143d7675c6668c8f6331d79a44c85`. Its first parent is the original Build 04 delivery and its second parent is accepted main. The subsequent handoff commit changes this document only. The Draft PR identifies the delivered branch tip.
 
-The implementation preserves the Build 03 ancestry. No remote branch, push, pull request, merge, deployment, Sanity operation, or Build 05 work was performed. Aaron alone holds merge authority.
+Kimi's original delivery was local. The two-parent integration merge preserves the original commits and brings in the accepted corrective commit through main. General Administration owns independent technical review of Build 04. Aaron retains merge authorization.
+
+## Integration decisions
+
+1. Keep the accepted three-way comparison of the draft baseline, authored edits, and current editable values. Match nested items by semantic ID and reconcile membership and relative order separately. Overlap requires a choice for each conflict. Keep the Build 04 global draft indicator, keyboard navigation, and focus and scroll behavior.
+2. Reuse the accepted server-side semantic checks before and after manuscript insertion. Extend the canonical model and serializer to Build 04 quotations and flat lists. Both standalone rich-text Apply and grouped Apply use a fork before commit. Failures preserve the applied source, review state, revision, and history, and the browser retains the rejected draft.
+3. Group contiguous segments sharing a URL in both Markdown and the graphical DOM, including inside list items. The browser regression uses the Build 04 link dialog. It checks that the resulting anchor spans plain, bold, and italic text, including intervening spaces.
+4. Preserve both suites and the regression intent of their fixtures. The compiler fixture's flat lists are now editable, so the unsupported rich-region test uses a code fence. The quotation/list check exercises a mixed-format link inside a list item. The keyboard history check exercises local field undo and redo alongside exact applied undo and redo.
+5. Keep Build 02 save code and regressions intact. The compiler, both committed goldens, the dependency manifests, and the CI workflow match both merge parents.
 
 ## What is implemented
 
@@ -56,12 +68,12 @@ Start with:
 
 1. `docs/development/studio-browser-application.md` for the current author workflow and shortcuts.
 2. `docs/development/studio-application-architecture.md` for Build 04 module, state, navigation, API, security, and rich-text boundaries.
-3. `docs/development/studio-build-04-verification.md` for actual results, captures, defects corrected, and limitations.
+3. This handoff for integration evidence and `docs/development/studio-build-04-verification.md` for Kimi's original runs, captures, corrected defects, and limitations.
 4. `docs/development/studio-document-engine-api.md` for the engine API, including safe duplication.
 5. `docs/development/studio-review-companion.md` for the unchanged save/recovery contract.
 6. `src/studio/document-engine.js`, `src/studio/application/document-sessions.js`, and `src/studio/rich-text.js` for authoritative behavior.
-7. `src/studio/browser/block-editor.js`, `block-operations.js`, and `app.js` for transient editing and host state.
-8. `test/studio-rich-text.test.js`, `test/studio-build-03-application.test.js`, and `test-browser/studio-authoring.spec.js` for executable expectations.
+7. `src/studio/browser/block-editor.js` for transient editing and conflict UI, `src/studio/browser/block-operations.js` for draft reconciliation, and `src/studio/browser/app.js` for draft, navigation, focus, and scroll state.
+8. `test/studio-rich-text.test.js`, `test/studio-block-operations.test.js`, `test/studio-build-03-application.test.js`, and `test-browser/studio-authoring.spec.js` for authoring and integration regressions. See `test-browser/studio.spec.js` and `test/studio-review-state-file.test.js` for Build 02 file and recovery protections.
 
 ## Verification commands
 
@@ -88,7 +100,28 @@ node src/compiler-cli.js examples/rejoice-always/rejoice-always.berry.md > /tmp/
 cmp examples/rejoice-always/rejoice-always.compiled.json /tmp/rejoice.actual.json
 ```
 
-Final executed counts were **273/273 Node tests** and **21/21 Chromium tests**. Both goldens compared byte-identical, all listed CLI/planner checks passed, and audit reported zero vulnerabilities. See the verification record for environment and scope details.
+### Original delivery verification
+
+Kimi reported **273/273 Node tests** and **21/21 Chromium tests** at original delivery. Both goldens compared byte-identical, the listed CLI/planner checks passed, and npm audit reported zero vulnerabilities. Kimi inspected four Chromium captures on Debian 12 with Node 20.20.2, npm 11.19.0, and headless Chromium 151.0.7922.108. [Original verification record](studio-build-04-verification.md)
+
+### Independent integrated verification
+
+The complete suites ran from the clean merge checkpoint above on Arch Linux with Node 24.22.3, npm 12.2.2, headless Chromium 157.0.8103.38, and Playwright 1.65.1.
+
+| Check | Integrated result |
+| --- | --- |
+| Dependency installation and continuity | `npm ci` succeeded. Both manifests match both parents. The locked production dependencies are marked 18.1.3 and yaml 2.9.1, with Playwright 1.65.1 for tests. |
+| Complete Node suite | **280/280 passed**, 0 failures, cancellations, skips, or todos. |
+| Complete Chromium suite | **26/26 passed**, including 11 Build 02 workflows, 10 original Build 04 workflows, and 5 corrective Build 03 workflows. |
+| Build 02 protections | Exact save and read-back, digest-bound review state, cancellation, denied permission, external-change refusal, interrupted writes, recovery, and unsupported-source byte preservation passed. |
+| Build 03 corrective regressions | Field-aware and nested-ID rebase, explicit overlap choices, untouched Boolean fields, mixed-format links, and atomic rejection with draft retention passed. Node coverage includes rejection after the engine reinterprets the candidate body. |
+| Build 04 authoring and workspace | All nine Content Block types, indexed insertion, fresh block and nested IDs, CB2/CB8 Scripture rights and practice handling, rich text and keyboard formatting, local and applied history, focus, scroll, draft retention, and responsive controls passed. The sustained multi-screen workflow compiled, saved, reopened, continued editing, and saved again. |
+| Independent duplication probe | Duplicated CB1 through CB9 in the all-block fixture. All serialized IDs remained unique, original blocks were unchanged, and a synthetic provided CB2 passage retained its text while the copy cleared rights and reset practice. The Node and Chromium regressions verify the nested CB8 case. |
+| CLI and compiler | Hello World and Rejoice Always validation, preview, both compilation commands, and both offline planner modes passed. All-block and Rejoice Always compiler outputs matched their committed goldens byte-for-byte. |
+| Dependency audit | `npm audit --audit-level=low` returned 0 vulnerabilities. |
+| Diff and ancestry | `git diff --check` passed. Both parent identities and the accepted corrective ancestry were verified. |
+
+The Chromium suite uses a real loopback Studio server and emulated picker handles. Node separately exercises real temporary files and recovery. The headless Arch run adds automated platform evidence. Interactive target-platform qualification remains open.
 
 ## Recovery artifacts
 
@@ -99,9 +132,18 @@ The delivery contains three coherent incremental bundles and one cumulative Buil
 | `berrymark-studio-build04-checkpoint-1-rich-text.bundle` | `710ca5133e0db06b47acd0dd32a17afaf71d5141` | `03d1769db883b7e18904d6a04393ad64895c1d5c` |
 | `berrymark-studio-build04-checkpoint-2-structural-authoring.bundle` | `03d1769db883b7e18904d6a04393ad64895c1d5c` | `b204e0dc70daf4e598b38422062b775303419e03` |
 | `berrymark-studio-build04-checkpoint-3-workspace-usability.bundle` | `b204e0dc70daf4e598b38422062b775303419e03` | `bd905bbeff16c3a48172cc2f23f39e5311d1b17b` |
-| `berrymark-studio-build04-complete.bundle` | `710ca5133e0db06b47acd0dd32a17afaf71d5141` | Exact final integrated HEAD in the delivery report |
+| `berrymark-studio-build04-complete.bundle` | `710ca5133e0db06b47acd0dd32a17afaf71d5141` | `3f6df12fec4656aaa903580d0eb01f801d725d18` |
 
-The complete Build 04 bundle includes every Build 04 commit on top of the delivered Build 03 baseline. Like the earlier recovery bundles, it is incremental against its stated prerequisite rather than a duplicate of the entire upstream repository. SHA-256 values are supplied in the delivery report and checksum file.
+The complete Build 04 bundle includes every Build 04 commit on top of the delivered Build 03 baseline. Recovery requires the original Build 03 prerequisite. The original archive is `~/Downloads/Kimi_Agent_BerryMark Build 04.zip` with SHA-256 `e53fd44ad48edd96500609205c8c60419ab22ec6b5c7c506961049abeed76e50`. All four entries verified against the included `berrymark-studio-build04-bundles.sha256`, and `git bundle verify` confirmed each prerequisite in the recovered repository.
+
+```text
+735377eb9d8c9c523adcf5c22a1659e6a9ca2885d340eefb46931e59db134492  berrymark-studio-build04-checkpoint-1-rich-text.bundle
+38c94894f7ad1711ac1d582852d26c16aa06e2905e6ab801eff8e7ce38aff3dd  berrymark-studio-build04-checkpoint-2-structural-authoring.bundle
+1f8e1909cafa946007b454509d11d5f8849327d35280341fcaeb64c623299d7f  berrymark-studio-build04-checkpoint-3-workspace-usability.bundle
+c752e644f053a5f84e8ca5e86da0be2e04fe3b94bd0d635e8afd71ad6f73d7f1  berrymark-studio-build04-complete.bundle
+```
+
+The resumed worktree at `/tmp/berrymark-continuity/build04` held the original Build 04 delivery plus an interrupted cherry-pick of the corrective commit. Before aborting, the integration saved the changed working files, diffs, index stages, status and commit identities under `/tmp/berrymark-build04-recovery.Jho6Cx`. The working-file archive has SHA-256 `5c5fce3135ec0c6d420762ba72fa4d9c5fa993f386ceacaef9d6cd04b52818fc`. The abort restored a clean worktree at the verified bundle head. Local scratch evidence may expire. The source archive, checksum manifest, and Git history are the durable recovery inputs.
 
 Inspect before recovery:
 
@@ -110,29 +152,30 @@ git bundle verify /path/to/berrymark-studio-build04-complete.bundle
 git bundle list-heads /path/to/berrymark-studio-build04-complete.bundle
 ```
 
-In a repository containing baseline `710ca5133e0db06b47acd0dd32a17afaf71d5141`:
+For original-delivery recovery, use a separate checkout containing `710ca5133e0db06b47acd0dd32a17afaf71d5141`. Fetch the archived branch into an unused local ref so the integrated branch remains available:
 
 ```sh
 git fetch /path/to/berrymark-studio-build04-complete.bundle \
-  feature/studio-authoring-experience:feature/studio-authoring-experience
-git checkout feature/studio-authoring-experience
+  refs/heads/feature/studio-authoring-experience:refs/heads/recovery/studio-build-04-original
+git switch recovery/studio-build-04-original
 git rev-parse HEAD
 npm ci
 node --test
 BERRYMARK_CHROMIUM_PATH=/path/to/chromium npm run test:browser
 ```
 
-Compare the recovered HEAD with the exact delivery SHA before testing or distribution.
+Compare the recovered HEAD with `3f6df12fec4656aaa903580d0eb01f801d725d18` before testing or distribution. For integrated continuation, fetch the Draft PR branch and verify it descends from the tested integration checkpoint.
 
 ## Known limitations and intentional exclusions
 
 - No formal accessibility certification, screen-reader audit, production packaging, installer, cross-browser qualification, native target-OS verification, or actual author acceptance is claimed.
-- Only Debian headless Chromium was exercised. Native Chrome on macOS and Chromium on Arch Linux remain unverified.
+- The original delivery used headless Debian Chromium. The integration also exercised headless Arch Chromium. Interactive Arch Linux Chromium and macOS Chrome qualification, native picker behavior, browser-to-disk access, and Cmd shortcuts remain open.
 - Browser file pickers are emulated in interaction tests; real temporary-file behavior is covered separately in Node tests.
-- Rich text remains bounded; unsupported source remains read-only. No general WYSIWYG Markdown system was added.
+- Rich text remains bounded and unsupported source stays read-only. Independent serializer probes reproduced safe rejection for a blank interior paragraph between two populated paragraphs, two adjacent same-kind flat lists submitted as separate blocks, and a bold span ending in a marked space. The current projection cannot recover those submitted structures or marks from the emitted Markdown. Apply retains the draft so the author can revise it.
+- Native field undo and redo were verified while the same control stayed mounted. Native history is control-local and may reset when an editor is rebuilt. Applied history stores up to 100 exact session checkpoints.
 - Drafts and history are in-memory. The two save destinations are recoverable but not atomic as a pair.
 - No AI-assisted authoring, external services, hosting, database, accounts, collaboration, Sanity synchronization, authenticated Sanity operations, or publication actions were added.
-- `plan:online` and `apply:draft` were not run. No remote CI result is claimed.
+- Neither verification run used `plan:online` or `apply:draft`. GitHub Actions status is tracked separately on the Draft PR.
 
 ## Build 05 successor responsibilities
 
@@ -143,6 +186,8 @@ Build 05 was **not started**. A later explicitly authorized assignment should:
 3. Conduct manual keyboard and screen-reader/accessibility review, including toolbar announcements, dialogs, live regions, focus order, zoom/reflow, and long-document navigation. Do not convert the current practical checks into a certification claim.
 4. Qualify long-manuscript responsiveness and browser-specific rich-text behavior on target machines without weakening source-fidelity or server-authority constraints.
 5. Resolve any target-platform or author-evaluation findings through small regression-tested changes on a newly authorized branch.
-6. Handle formal Build 03/Build 04 acceptance and any independent Build 03 correction integration separately; Aaron retains sole merge authority.
+6. Start from the reviewed Build 04 baseline once authorized. Build 03 acceptance and corrective integration are complete. General Administration reviews Build 04 and Aaron decides whether to merge it before successor implementation proceeds.
+
+Local crash recovery for unsaved manuscripts and unapplied drafts is a future investigation candidate only. The current interrupted-save recovery applies to the two save destinations.
 
 Do not begin these activities merely because they are listed here; they require the successor authorization.
