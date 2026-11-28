@@ -97,6 +97,49 @@ test('all block and nested operation families preserve stable IDs and return det
   })
 })
 
+test('block duplication regenerates every semantic ID and clears Scripture rights without changing the original or metadata', async () => {
+  await harness(async ({ request }) => {
+    const original = await openDocument(request)
+    const before = await serialize(request, original)
+    const duplicated = await apply(request, original, 'block.duplicate', {
+      id: 'compiler-study', expectedTargetDigest: original.targets['compiler-study']
+    })
+    const id = duplicated.result
+    assert.equal(id, 'compiler-study-copy')
+    const blocks = duplicated.screens[0].blocks
+    const originalIndex = blocks.findIndex(block => block.id === 'compiler-study')
+    assert.equal(blocks[originalIndex + 1].id, id)
+    const source = blocks[originalIndex]
+    const copy = blocks[originalIndex + 1]
+    assert.deepEqual(source, original.screens[0].blocks.find(block => block.id === 'compiler-study'))
+    assert.equal(copy.title, source.title)
+    assert.equal(copy.body, source.body)
+    assert.equal(copy.scriptures.length, 2)
+    assert.deepEqual(copy.scriptures.map(item => item.id), [
+      'compiler-study-reference-only-copy', 'compiler-study-provided-copy'
+    ])
+    assert.equal(new Set(blocks.flatMap(block => [block.id, ...(block.scriptures ?? []).map(item => item.id)])).size,
+      blocks.reduce((count, block) => count + 1 + (block.scriptures?.length ?? 0), 0))
+    assert.equal(copy.scriptures[1].fields.Passage, source.scriptures[1].fields.Passage)
+    assert.equal(copy.scriptures[1].fields['Usage Rights Confirmed'], undefined)
+    assert.equal(copy.scriptures[1].fields['Practice Status'], 'notConfigured')
+    assert.equal(source.scriptures[1].fields['Usage Rights Confirmed'], 'true')
+    assert.equal(source.scriptures[1].fields['Practice Status'], 'configured')
+    assert.deepEqual(duplicated.metadata, original.metadata)
+
+    const after = await serialize(request, duplicated)
+    assert.equal(after.source.split('---')[1], before.source.split('---')[1])
+    assert.match(after.source, /\[\[CB8 id=compiler-study-copy\]\]/)
+    assert.equal((after.source.match(/Usage Rights Confirmed: true/g) ?? []).length, 1)
+    assert.equal(after.source.includes('[[SCRIPTURE id=compiler-study-provided-copy]]\nReference: Synthetic 1:1\nTranslation: BM-TEST\nText Status: provided\nPassage: Rights-safe synthetic passage written only for this fixture.\nPractice Status: notConfigured'), true)
+
+    const undone = await apply(request, duplicated, 'history.undo', {})
+    assert.equal((await serialize(request, undone)).source, before.source)
+    const redone = await apply(request, undone, 'history.redo', {})
+    assert.equal((await serialize(request, redone)).source, after.source)
+  })
+})
+
 test('group rollback is exact for failures in the first, middle, and last positions', async () => {
   await harness(async ({ request }) => {
     const original = await openDocument(request)

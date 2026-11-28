@@ -23,9 +23,10 @@
         <button type="button" id="save-as-button" class="button button-quiet" disabled>Save As</button>
       </div>
       <div class="authoring-actions" role="group" aria-label="Authoring actions">
-        <button type="button" id="undo-button" class="button button-quiet" disabled>Undo</button>
-        <button type="button" id="redo-button" class="button button-quiet" disabled>Redo</button>
+        <button type="button" id="undo-button" class="button button-quiet" aria-describedby="history-status" aria-keyshortcuts="Control+Z Meta+Z" title="Undo the last applied document change (Ctrl/⌘ Z outside editing fields)" disabled>Undo applied</button>
+        <button type="button" id="redo-button" class="button button-quiet" aria-describedby="history-status" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" title="Redo the next applied document change (Ctrl/⌘ Shift Z or Ctrl Y outside editing fields)" disabled>Redo applied</button>
         <button type="button" id="preflight-button" class="button button-quiet" disabled>Compile preflight</button>
+        <span class="history-status" id="history-status" aria-live="polite">Undo/redo changes applied document state; field drafts use native editing undo.</span>
       </div>
       <div class="document-identity">
         <span class="document-name" id="document-name">No document open</span>
@@ -55,7 +56,7 @@
         <ol class="screen-list" id="screen-list"></ol>
         <div class="navigator-note">
           <span class="small-rule" aria-hidden="true"></span>
-          <p>Screens keep their semantic identity when renamed or moved.</p>
+          <p>Screens keep their semantic identity when renamed or moved. Use ↑/↓ on a screen name to move between screens.</p>
         </div>
       </aside>
 
@@ -81,9 +82,10 @@
               <p class="screen-position" id="screen-position"></p>
               <h1 id="screen-heading"></h1>
               <p class="screen-label" id="screen-label"></p>
+              <p class="keyboard-help">Ctrl/⌘ Alt ↑/↓ moves between blocks. Ctrl/⌘ Alt A inserts after the current block; Ctrl/⌘ Alt D duplicates its last applied content.</p>
             </div>
             <div class="workspace-actions">
-              <button type="button" class="button button-primary" id="add-block-button" data-focus-key="add-block-button">Add Content Block</button>
+              <button type="button" class="button button-primary" id="add-block-button" data-focus-key="add-block-button" aria-keyshortcuts="Control+Alt+A Meta+Alt+A" title="Append a Content Block; inside a block this shortcut inserts after it">Add Content Block</button>
               <button type="button" class="button button-secondary" id="edit-screen-button">Edit screen</button>
             </div>
           </header>
@@ -231,6 +233,7 @@
         <h2 id="block-dialog-title">Add a Content Block</h2>
       </div>
       <p>Studio creates a structurally safe incomplete block and generates its semantic ID. No Scripture, rights, approval, or publishing values are inferred.</p>
+      <p class="form-note" id="block-position-note"></p>
       <div class="field-group">
         <label for="block-type">Registered block type</label>
         <select id="block-type" required></select>

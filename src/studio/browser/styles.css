@@ -88,7 +88,8 @@ code { font-family: var(--font-mono); font-size: 0.9em; }
   border-radius: 0 0 45% 45%;
 }
 .file-actions, .authoring-actions { display: flex; gap: var(--space-2); }
-.authoring-actions { flex-wrap: wrap; }
+.authoring-actions { flex-wrap: wrap; align-items: center; }
+.history-status { max-width: 30ch; color: var(--charcoal-700); font-size: 0.65rem; line-height: 1.35; }
 .button {
   min-height: 40px;
   padding: 0.5rem 0.9rem;
@@ -204,10 +205,12 @@ code { font-family: var(--font-mono); font-size: 0.9em; }
 .workspace-heading h1 { margin: 0; max-width: 24ch; font-family: var(--font-display); font-size: clamp(2rem, 3vw, 3.2rem); line-height: 1.1; overflow-wrap: anywhere; }
 .screen-position { margin: 0 0 var(--space-2); color: var(--charcoal-700); font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; }
 .screen-label { margin: var(--space-2) 0 0; color: var(--charcoal-700); overflow-wrap: anywhere; }
+.keyboard-help { max-width: 66ch; margin: var(--space-2) 0 0; color: var(--charcoal-700); font-size: 0.68rem; }
 .block-list { max-width: 860px; margin: 0 auto; }
 .content-block { padding: var(--space-5) 0; border-bottom: 1px solid var(--border); }
 .block-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-4); }
 .block-heading h2 { margin: 0; font-size: 0.95rem; font-weight: 700; }
+.block-position { margin: var(--space-1) 0 0; color: var(--charcoal-700); font-size: 0.68rem; }
 .block-code { color: var(--charcoal-500); font-family: var(--font-mono); font-size: 0.72rem; }
 .block-id { margin: -0.5rem 0 var(--space-4); color: var(--charcoal-500); font-family: var(--font-mono); font-size: 0.7rem; overflow-wrap: anywhere; }
 .block-body { color: var(--charcoal-900); font-size: 0.94rem; }

@@ -782,15 +782,25 @@ export function renderBlockEditors(container, screen, {
     })
     const heading = element('div', { className: 'block-heading' })
     const names = element('div')
+    const index = screen.blocks.indexOf(block)
     names.append(
       element('h2', { text: BLOCK_NAMES[block.type] ?? block.type, attributes: { id: `heading-${block.id}` } }),
+      element('p', { className: 'block-position', text: `Block ${index + 1} of ${screen.blocks.length}` }),
       element('p', { className: 'block-id', text: `Semantic ID · ${block.id}` })
     )
-    const controls = element('div', { className: 'block-toolbar' })
-    const index = screen.blocks.indexOf(block)
+    const controls = element('div', { className: 'block-toolbar', attributes: { role: 'toolbar', 'aria-label': `${BLOCK_NAMES[block.type]} ${block.id} actions` } })
+    const insertBefore = button('Add before', 'block-add-before', { disabled, ariaLabel: `Add a Content Block before ${BLOCK_NAMES[block.type]} ${block.id}` })
+    const insertAfter = button('Add after', 'block-add-after', { disabled, ariaLabel: `Add a Content Block after ${BLOCK_NAMES[block.type]} ${block.id}` })
+    insertAfter.setAttribute('aria-keyshortcuts', 'Control+Alt+A Meta+Alt+A')
+    const duplicate = button('Duplicate', 'block-duplicate', { disabled, ariaLabel: `Duplicate applied ${BLOCK_NAMES[block.type]} ${block.id}` })
+    duplicate.title = 'Copy the last applied content immediately after this block. The engine generates every semantic ID; Scripture rights confirmations are cleared.'
+    duplicate.setAttribute('aria-keyshortcuts', 'Control+Alt+D Meta+Alt+D')
     controls.append(
       button('↑', 'block-up', { dataset: { blockAction: 'up' }, disabled: disabled || index === 0, ariaLabel: `Move ${BLOCK_NAMES[block.type]} up` }),
       button('↓', 'block-down', { dataset: { blockAction: 'down' }, disabled: disabled || index === screen.blocks.length - 1, ariaLabel: `Move ${BLOCK_NAMES[block.type]} down` }),
+      insertBefore,
+      insertAfter,
+      duplicate,
       button('Remove', 'block-remove', { dataset: { blockAction: 'remove' }, disabled, ariaLabel: `Remove ${BLOCK_NAMES[block.type]} ${block.id}` })
     )
     heading.append(names, controls)
