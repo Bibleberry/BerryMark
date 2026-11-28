@@ -1,8 +1,8 @@
-# BerryMark Studio Build 03 — Architecture and API Integration
+# BerryMark Studio Build 04 — Architecture and API Integration
 
 ## Design constraints
 
-Build 03 extends the accepted document engine and local Build 02 application with graphical CB1–CB9 authoring, atomic operation groups, exact session history, additive diagnostic targets, and read-only compilation preflight. It does not introduce another browser manuscript parser/serializer, production frontend framework, database, or runtime dependency.
+Build 04 extends the Build 03 document engine and local application with richer transient text editing, keyboard and structural authoring productivity, engine-owned safe block duplication, long-document navigation, responsive workspace behavior, and practical accessibility improvements. It retains graphical CB1–CB9 authoring, atomic operation groups, exact applied-session history, additive diagnostic targets, read-only compilation preflight, and Build 02 save/recovery protections. It does not introduce another browser manuscript parser/serializer, production frontend framework, database, or runtime dependency.
 
 The implementation is vanilla HTML, CSS, and JavaScript in Chromium, served by a small Node.js HTTP server. The existing CLI, parser, compiler, import planners, and administrative draft tooling remain independent. `@playwright/test` is pinned to `1.65.1` as a **development-only** dependency; no production dependency was added.
 
@@ -33,7 +33,7 @@ Supported manuscript operations are:
 
 - `metadata.set`, `metadata.delete`
 - `screen.add`, `screen.update`, `screen.move`, `screen.remove`
-- `block.add`, `block.update`, `block.move`, `block.remove`
+- `block.add`, `block.update`, `block.move`, `block.duplicate`, `block.remove`
 - `nested.add`, `nested.update`, `nested.move`, `nested.remove`
 - `richText.update`, `richText.repairHeader`
 
@@ -43,19 +43,31 @@ Every request carries an expected revision. Block Apply payloads additionally ca
 
 Block/nested creation discards any browser-supplied persistent `id`; only the engine allocates semantic IDs. Browser nested drafts use temporary `draftKey` values solely for local control identity.
 
+`block.duplicate` accepts a block ID and the normal optional `expectedTargetDigest` precondition. The engine obtains the applied parsed snapshot, allocates fresh top-level and repeatable nested IDs, reuses its existing preparation/serializer/insertion machinery, and inserts the copy immediately after the unchanged original. CB2 and nested CB8 Scripture `Usage Rights Confirmed` values are omitted, and configured practice resets to `notConfigured`. The browser explicitly describes duplication as applied-only: an original unapplied draft remains on the original and is never copied. Duplication does not create editorial approval, publication metadata, or rights assertions.
+
 ## Exact history
 
 Before each applied source-changing mutation, the session records the exact serialized manuscript and serialized review state. Undo/redo restores those checkpoints through the engine rather than reconstructing source from an AST or graphical model. The session retains at most 100 undo checkpoints, clears redo on a new mutation, and increments the revision for every history restoration. Undo/redo therefore changes source and review state exactly while remaining subject to normal revision conflict checks.
 
-Unapplied browser drafts are deliberately outside this checkpoint history. They are captured before busy rerenders and retained across unrelated snapshots, history operations, cancelled saves, and target conflicts. A conflict requires explicit rebase or reset; refreshing the authoritative snapshot never silently replaces authored draft values.
+Unapplied browser drafts are deliberately outside this checkpoint history. They are captured before busy rerenders and retained across unrelated snapshots, history operations, screen changes, cancelled saves, and target conflicts. A conflict requires explicit rebase or reset; refreshing the authoritative snapshot never silently replaces authored draft values. A global draft indicator aggregates metadata and block draft state without changing either manuscript digest or saved state.
+
+Applied-history shortcuts run only outside native inputs, textareas, contenteditable regions, and dialogs. Native local editing undo therefore remains distinct from exact applied-document undo/redo. Scroll restoration records both internal workspace and page positions, using a visible block anchor and relative offset when rerendering; per-screen positions survive navigation.
 
 ## Rich-text boundary
 
-The server projects CB1, CB4 left/right, and CB8 bodies independently. Supported models contain paragraphs, level 2/3 headings, text segments, bold, italic, inline code, absolute HTTP(S) links, and representable breaks. Unsupported block/inline constructs and ambiguous combinations return an explicit read-only projection with a reason.
+The server projects CB1, CB4 left/right, and CB8 bodies independently. Supported models contain paragraphs, level 2/3 headings, single-paragraph block quotations, flat ordered/unordered lists starting at 1, text segments, bold, italic, inline code, absolute HTTP(S) links, and representable breaks. Unsupported block/inline constructs and ambiguous combinations return an explicit read-only projection with a reason.
 
-The browser's `contenteditable` region is only a transient graphical editor. It reads known DOM nodes and text into that model; it does not parse Markdown or serialize manuscript source. Paste is forced to plain text. On Apply, `richText.update` sends the model to the server, which validates and serializes it. Surrounding whitespace and reserved prose are normalized only within the submitted rich region. Unsupported source elsewhere remains exact.
+The browser's `contenteditable` region is only a transient graphical editor. It reads known DOM nodes and text into that model; it does not parse Markdown or serialize manuscript source. Paste is forced to plain text. Selection bookmarks are cloned before focus restoration, structural Enter manipulates only the transient model, and toolbar/dialog interactions restore selection or caret position before local capture. On Apply, `richText.update` sends the model to the server, which validates and serializes it. Surrounding whitespace and reserved prose are normalized only within the submitted rich region. Unsupported source elsewhere remains exact.
 
 `richText.repairHeader` inserts only a required missing blank line before a rich body when needed; it does not otherwise reflow the block.
+
+## Workspace navigation and accessibility state
+
+The block-jump selector is generated from the authoritative selected-screen snapshot and contains position, registered type/name, and semantic ID. Choosing an entry only focuses and scrolls the existing article; it does not mutate the document or reconstruct drafts. Read-only articles are programmatically focusable as well.
+
+At widths above 1020px, the navigator and inspector are sticky, independently scrollable grid items. At narrower widths they return to normal flow; the inspector is not sticky below the workspace. Mobile rules reflow block toolbars, nested-item controls, and rich-list item actions, bound the screen list, and retain visible focus and 44px editing targets. Native dialogs retain browser focus trapping, Escape dismissal, and invoker-focus restoration.
+
+Validation uses a polite atomic status region. Informational/success notices remain polite status messages; errors switch to an assertive alert, and dismissing the notice restores its default semantics. These are practical accessibility measures, not a formal screen-reader or standards certification.
 
 ## Compilation preflight
 
@@ -112,10 +124,10 @@ Parser diagnostics retain their established string `target` for compiler/import 
 - `test/studio-diagnostic-targets.test.js` verifies additive block, nested, section, and Scripture diagnostic targets.
 - `test/studio-rich-text.test.js` verifies supported round trips, escaping, links/code, unsupported read-only behavior, malformed models, and empty content.
 - `test/studio-block-operations.test.js` verifies all creation specs, nested add/update/remove/reorder operation shapes, rich/footer repair behavior, and literal plain-text fields.
-- `test-browser/studio-authoring.spec.js` drives actual Chromium through all-block construction/population/formatting/saving, history/preflight/draft safety, conflict/rebase/atomic rejection, and diagnostic/move/remove behavior.
+- `test-browser/studio-authoring.spec.js` drives actual Chromium through all-block construction/population/formatting/saving, sustained rich-text interaction, indexed insertion, safe duplication, keyboard navigation, scroll/focus/draft preservation, history/preflight safety, conflict/rebase/atomic rejection, diagnostic/move/remove behavior, long-document jump/sticky panels, mobile overflow/control layout, live-region semantics, native dialogs, and an integrated multi-screen compile/save/reopen/continue workflow.
 - Existing application and real-filesystem tests retain API security, exact-byte, review-state, and interrupted-save coverage; `test-browser/studio.spec.js` retains the accepted Build 02 workflows.
 - `playwright.config.js` starts Studio on an isolated test port and permits an environment-selected Chromium binary through `BERRYMARK_CHROMIUM_PATH`.
 
-## Build 03 boundary
+## Build 04 boundary
 
-Build 03 is not a general WYSIWYG Markdown editor. Rich-text support is intentionally minimal and unsupported source remains read-only. Publishing/editorial fields remain read-only. There is no CMS synchronization, publication control, approval-certification workflow, account system, cloud storage, translation selection, Bible lookup, AI authoring, manuscript generation, or Build 04 implementation. Validation and compilation never imply approval or publication readiness.
+Build 04 is not a general WYSIWYG Markdown editor. Rich-text support is intentionally bounded and unsupported source remains read-only. Publishing/editorial fields remain read-only. There is no CMS synchronization, publication control, approval-certification workflow, account system, cloud storage, translation selection, Bible lookup, AI authoring, manuscript generation, collaboration, hosting, or Build 05 implementation. Validation and compilation never imply approval or publication readiness. Native target-platform qualification and actual author evaluation remain separate responsibilities.

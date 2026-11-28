@@ -104,6 +104,16 @@ Insertion indexes are zero-based. An omitted block index appends to the destinat
 
 CB1/CB9 use `text` or `body`; CB8 uses `title` and `body`; CB2/CB3/CB6/CB7 use `fields`; CB4 accepts `left`, `right`, and `footer` section changes. A `null` CB4 section removes it. Compound operations reacquire current structural positions after every sub-edit.
 
+### Build 04 safe duplication
+
+```js
+const copyId = document.duplicateBlock('response-teaching')
+```
+
+`duplicateBlock(id)` copies the current applied parsed block immediately after the unchanged original through the same transaction, ID allocation, serialization, and insertion machinery used by other engine mutations. It regenerates the top-level semantic ID and every repeatable nested card, step, choice, or Scripture ID. It does not accept browser-authored persistent IDs and does not copy an unapplied host draft.
+
+For CB2 and nested CB8 Scripture entries, `Usage Rights Confirmed` is omitted from the duplicate and configured `Practice Status` resets to `notConfigured`. Passage text and references are retained as manuscript content, but no rights assertion, editorial approval, or publication claim is fabricated. Undo/redo and exact source/review-state checkpoint behavior are unchanged.
+
 ## Nested edits
 
 ```js
