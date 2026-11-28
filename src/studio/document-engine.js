@@ -450,6 +450,32 @@ export class BerryMarkStudioDocument {
     })
   }
 
+  duplicateBlock(id) {
+    return this.#transaction(() => {
+      const original = this.#block(id)
+      const spec = this.getBlock(id)
+      spec.id = null
+      spec.idHint = `${id}-copy`
+      const resetRights = fields => {
+        if (!fields) return
+        fields['Usage Rights Confirmed'] = null
+        if (fields['Practice Status'] === 'configured') fields['Practice Status'] = 'notConfigured'
+      }
+      if (spec.type === 'CB2') resetRights(spec.fields)
+      for (const [key, kind] of [['cards', 'CARD'], ['steps', 'STEP'], ['choices', 'CHOICE'], ['scriptures', 'SCRIPTURE']]) {
+        spec[key] = (spec[key] ?? []).map(item => {
+          const copy = { ...item, id: null, idHint: `${item.id}-copy`, type: kind }
+          if (kind === 'SCRIPTURE') resetRights(copy.fields)
+          return copy
+        })
+      }
+      const prepared = this.#prepareBlock(spec, this.#usedIds())
+      const raw = serializeBlock(prepared, this.eol)
+      this.#insertChild(original.parent, raw, original.parent.children.indexOf(original) + 1)
+      return prepared.id
+    })
+  }
+
   updateBlock(id, changes) {
     return this.#transaction(() => {
       const kind = this.#block(id).kind

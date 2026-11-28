@@ -34,12 +34,12 @@ async function createDocument(page) {
   await expect(page.locator('#screen-heading')).toHaveText('All graphical blocks')
 }
 
-async function openFixture(page) {
+async function openFixture(page, source = fixtureSource) {
   await page.evaluate(source => {
     const files = globalThis.__berryMarkTestFiles
     files.set('working.berry.md', source)
     files.nextOpen(['working.berry.md'])
-  }, fixtureSource)
+  }, source)
   await page.locator('#open-button').click()
   await expect(page.locator('#document-name')).toHaveText('working.berry.md')
 }
@@ -65,6 +65,28 @@ async function makeAuthored(scope, path) {
 
 async function fillPath(scope, path, value) {
   await scope.locator(`[data-path="${path}"]`).fill(value)
+}
+
+async function selectInlineText(scope, text) {
+  await scope.evaluate((node, wanted) => {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    let current
+    while ((current = walker.nextNode())) {
+      const start = current.data.indexOf(wanted)
+      if (start < 0) continue
+      const range = document.createRange()
+      range.setStart(current, start)
+      range.setEnd(current, start + wanted.length)
+      const selection = globalThis.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      node.focus()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      return
+    }
+    throw new Error(`Text not found: ${wanted}`)
+  }, text)
 }
 
 async function saveAs(page, manuscriptName, reviewName) {
@@ -185,10 +207,80 @@ test('constructs, populates, formats, reorders, removes nested items, and saves 
   expect(source.indexOf('Label: Reflect')).toBeLessThan(source.indexOf('Label: Pray'))
 })
 
+test('restores focus and caret in the second teaching block and repeated fields', async ({ page }) => {
+  const originalTeaching = '[[CB1 id=focus-second-teaching]]\nSecond start / second end\n[[/CB1]]'
+  const source = fixtureSource.replace('[[CB2 id=compiler-scripture]]', `${originalTeaching}\n\n[[CB2 id=compiler-scripture]]`)
+  await openFixture(page, source)
+  const teachings = page.locator('.block-editor[data-block-type="CB1"]')
+  await expect(teachings).toHaveCount(2)
+  const second = teachings.nth(1)
+  const paragraphs = second.locator('[data-rich-inline]')
+  await selectInlineText(paragraphs.first(), ' / ')
+  await page.keyboard.press('Enter')
+  await expect(paragraphs).toHaveCount(2)
+  await expect(paragraphs.nth(1)).toBeFocused()
+  await page.keyboard.insertText('Continued: ')
+  await expect(paragraphs.nth(1)).toHaveText('Continued: second end')
+  const paragraphType = second.locator('[data-rich-block-type]').nth(1)
+  await paragraphType.selectOption('blockquote')
+  await expect(second.locator('.rich-quote')).toBeFocused()
+  await paragraphType.selectOption('paragraph')
+  await expect(paragraphs.nth(1)).toBeFocused()
+
+  await second.getByRole('button', { name: 'Add bulleted list' }).click()
+  const listItems = second.locator('[data-list-item-index]')
+  await expect(listItems.first()).toBeFocused()
+  await page.keyboard.insertText('First / follow-up')
+  await selectInlineText(listItems.first(), ' / ')
+  await page.keyboard.press('Enter')
+  await expect(listItems.nth(1)).toBeFocused()
+  await page.keyboard.insertText('Second ')
+  await expect(listItems.nth(1)).toHaveText('Second follow-up')
+  await second.getByRole('button', { name: 'Add paragraph' }).click()
+  await second.getByRole('button', { name: 'Remove Teaching rich text block 4' }).click()
+  await expect(listItems.first()).toBeFocused()
+
+  // Trigger the same busy rerender as the preflight button while leaving the editor focused.
+  const preflight = page.locator('#preflight-button')
+  await selectInlineText(paragraphs.nth(1), 'Continued:')
+  await page.keyboard.press('ArrowRight')
+  await preflight.evaluate(node => node.click())
+  await expect(paragraphs.nth(1)).toBeFocused()
+  expect(await paragraphs.nth(1).evaluate(() => globalThis.getSelection().focusOffset)).toBe('Continued:'.length)
+
+  const translation = page.locator('[data-nested-id="compiler-study-provided"] [data-path="fields.Translation"]')
+  await translation.evaluate(node => {
+    node.focus()
+    node.setSelectionRange(2, 2)
+  })
+  await preflight.evaluate(node => node.click())
+  await expect(page.locator('#preflight-status')).toContainText('Compilation succeeded')
+  await expect(translation).toBeFocused()
+  expect(await translation.evaluate(node => node.selectionStart)).toBe(2)
+  await expect(second).toHaveAttribute('data-draft', 'true')
+  await expect(page.locator('#screen-heading')).toHaveText('BM-TEST all Content Blocks')
+
+  await applyBlock(page, second)
+  await expect(second).not.toHaveAttribute('data-draft', 'true')
+  await saveAs(page, 'focus.berry.md', 'focus.berry.md.review.json')
+  const saved = await page.evaluate(() => globalThis.__berryMarkTestFiles.text('focus.berry.md'))
+  expect(saved).toBe(source.replace(originalTeaching, [
+    '[[CB1 id=focus-second-teaching]]',
+    'Second start',
+    '',
+    'Continued: second end',
+    '',
+    '- First',
+    '- Second follow-up',
+    '[[/CB1]]'
+  ].join('\n')))
+})
+
 test('compilation preflight is separate from validation and exact history preserves unapplied drafts and save cancellation', async ({ page }) => {
   await openFixture(page)
-  await expect(page.locator('[data-block-id="compiler-rich-teaching"] .rich-readonly')).toBeVisible()
-  await expect(page.locator('[data-block-id="compiler-rich-teaching"] [contenteditable="true"]')).toHaveCount(0)
+  await expect(page.locator('[data-block-id="compiler-rich-teaching"] .rich-readonly')).toHaveCount(0)
+  await expect(page.locator('[data-block-id="compiler-rich-teaching"] [data-rich-list]')).toHaveCount(2)
+  await expect(page.locator('[data-block-id="compiler-rich-teaching"] [contenteditable="true"]').first()).toBeVisible()
 
   const statement = page.locator('[data-block-id="compiler-statement"]')
   await fillPath(statement, 'fields.Text', 'Graphical statement update')
@@ -267,6 +359,358 @@ test('diagnostic links focus their target and block remove/cross-screen move pre
   page.once('dialog', dialog => dialog.accept())
   await page.locator(`[data-block-id="${id}"] [data-editor-action="block-remove"]`).click()
   await expect(page.locator(`[data-block-id="${id}"]`)).toHaveCount(0)
+})
+
+
+test('sustained rich authoring supports shortcuts, links, structural Enter, safe paste, and exact saved output', async ({ page }) => {
+  await createDocument(page)
+  const teaching = await addBlock(page, 'CB1')
+  const first = teaching.locator('[data-rich-inline]').first()
+  await first.fill('Grace trains steady practice')
+  await selectInlineText(first, 'Grace')
+  await first.press('Control+b')
+  await expect(first.locator('strong,b')).toHaveText('Grace')
+  await selectInlineText(first, 'trains')
+  await first.press('Control+k')
+  await expect(page.locator('#link-dialog')).toBeVisible()
+  await page.locator('#link-url').fill('https://example.com/formation')
+  await page.locator('#apply-link-button').click()
+  await expect(first.locator('a')).toHaveAttribute('href', 'https://example.com/formation')
+
+  await first.locator('a').evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    range.collapse(false)
+    const selection = globalThis.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await first.press('Control+k')
+  await page.locator('#link-url').fill('https://example.com/updated')
+  await page.locator('#apply-link-button').click()
+  await expect(first.locator('a')).toHaveAttribute('href', 'https://example.com/updated')
+
+  await first.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    range.collapse(false)
+    const selection = globalThis.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await first.press('Enter')
+  await expect(teaching.locator('.rich-block')).toHaveCount(2)
+  const second = teaching.locator('[data-rich-inline]').nth(1)
+  await expect(second).toBeFocused()
+  await second.fill('Second paragraph')
+  await teaching.locator('[data-rich-block-type]').nth(1).selectOption('blockquote')
+  await expect(teaching.locator('.rich-quote')).toHaveText('Second paragraph')
+
+  await teaching.locator('[data-rich-block-type]').first().selectOption('bulleted-list')
+  const firstItem = teaching.locator('[data-list-item-index="0"]')
+  await expect(firstItem.locator('strong,b')).toHaveText('Grace')
+  await expect(firstItem.locator('a')).toHaveAttribute('href', 'https://example.com/updated')
+  await firstItem.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    range.collapse(false)
+    const selection = globalThis.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await firstItem.press('Enter')
+  await expect(teaching.locator('[data-list-item-index]')).toHaveCount(2)
+  const secondItem = teaching.locator('[data-list-item-index="1"]')
+  await expect(secondItem).toBeFocused()
+  await secondItem.fill('Remain attentive')
+
+  const quote = teaching.locator('.rich-quote')
+  await quote.fill('')
+  await quote.focus()
+  await quote.evaluate(node => {
+    const transfer = new DataTransfer()
+    transfer.setData('text/plain', 'Faithful <strong>plain text</strong>\r\nwith a new line')
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+  })
+  await expect(quote).toContainText('Faithful <strong>plain text</strong>')
+  await expect(quote.locator('strong')).toHaveCount(0)
+
+  await applyBlock(page, teaching)
+  await expect(teaching).not.toHaveAttribute('data-draft', 'true')
+  await saveAs(page, 'rich-authoring.berry.md', 'rich-authoring.berry.md.review.json')
+  const source = await page.evaluate(() => globalThis.__berryMarkTestFiles.text('rich-authoring.berry.md'))
+  expect(source).toContain('- **Grace** [trains](https://example.com/updated) steady practice')
+  expect(source).toContain('- Remain attentive')
+  expect(source).toContain('> Faithful \\<strong\\>plain text\\</strong\\>  \n> with a new line')
+})
+
+
+test('indexed insertion and applied-block duplication preserve drafts, regenerate identities, and clear Scripture rights', async ({ page }) => {
+  test.setTimeout(60_000)
+  await openFixture(page)
+  const statement = page.locator('[data-block-id="compiler-statement"]')
+  await fillPath(statement, 'fields.Text', 'Unapplied statement remains only on the original')
+  await statement.getByRole('button', { name: 'Duplicate applied Key Statement compiler-statement' }).click()
+  await expect(page.locator('.block-editor')).toHaveCount(10)
+  await expect(page.locator('#notice-text')).toContainText('unapplied draft was preserved and not copied')
+  const statementCopy = page.locator('[data-block-id="compiler-statement-copy"]')
+  await expect(statementCopy).toBeVisible()
+  await expect(statementCopy.locator('[data-path="fields.Text"]')).toHaveValue('Preserve **literal marker characters** as plain statement text.')
+  await fillPath(statementCopy, 'fields.Text', 'This draft is local and not applied')
+  await expect(statementCopy.locator('[data-path="fields.Text"]')).toHaveValue('This draft is local and not applied')
+  await expect(statement.locator('[data-path="fields.Text"]')).toHaveValue('Unapplied statement remains only on the original')
+
+  await statement.getByRole('button', { name: 'Add a Content Block before Key Statement compiler-statement' }).click()
+  await expect(page.locator('#block-dialog-title')).toHaveText('Add before Key Statement')
+  await expect(page.locator('#block-position-note')).toContainText('before compiler-statement')
+  await page.locator('#block-type').selectOption('CB9')
+  await page.locator('#block-dialog-submit').click()
+  const idsAfterBefore = await page.locator('.block-editor').evaluateAll(nodes => nodes.map(node => node.dataset.blockId))
+  const statementIndex = idsAfterBefore.indexOf('compiler-statement')
+  const beforeId = idsAfterBefore[statementIndex - 1]
+  await expect(page.locator(`[data-block-id="${beforeId}"]`)).toHaveAttribute('data-block-type', 'CB9')
+  await expect(page.locator(`[data-block-id="${beforeId}"]`)).toBeFocused()
+
+  await statement.locator('[data-path="fields.Text"]').focus()
+  await statement.locator('[data-path="fields.Text"]').press('Control+Alt+a')
+  await expect(page.locator('#block-dialog-title')).toHaveText('Add after Key Statement')
+  await expect(page.locator('#block-type')).toHaveValue('CB9')
+  await page.locator('#block-type').selectOption('CB1')
+  await page.locator('#block-dialog-submit').click()
+  const idsAfterAfter = await page.locator('.block-editor').evaluateAll(nodes => nodes.map(node => node.dataset.blockId))
+  const afterId = idsAfterAfter[idsAfterAfter.indexOf('compiler-statement') + 1]
+  await expect(page.locator(`[data-block-id="${afterId}"]`)).toHaveAttribute('data-block-type', 'CB1')
+  await expect(page.locator(`[data-block-id="${afterId}"]`)).toBeFocused()
+  await expect(statement.locator('[data-path="fields.Text"]')).toHaveValue('Unapplied statement remains only on the original')
+
+  const study = page.locator('[data-block-id="compiler-study"]')
+  await study.getByRole('button', { name: 'Duplicate applied Deeper Study compiler-study' }).click()
+  const studyCopy = page.locator('[data-block-id="compiler-study-copy"]')
+  await expect(studyCopy).toBeVisible()
+  await expect(studyCopy.locator('.nested-editor-item')).toHaveCount(2)
+  const originalProvided = study.locator('[data-nested-id="compiler-study-provided"]')
+  const copiedProvided = studyCopy.locator('[data-nested-id="compiler-study-provided-copy"]')
+  await expect(copiedProvided).toBeVisible()
+  await expect(copiedProvided.locator('[data-path="fields.Passage"]')).toHaveValue('Rights-safe synthetic passage written only for this fixture.')
+  await expect(copiedProvided.locator('[data-path="fields.Usage Rights Confirmed"]')).toHaveValue('')
+  await expect(copiedProvided.locator('[data-path="fields.Practice Status"]')).toHaveValue('notConfigured')
+  await expect(originalProvided.locator('[data-path="fields.Usage Rights Confirmed"]')).toHaveValue('true')
+  await expect(originalProvided.locator('[data-path="fields.Practice Status"]')).toHaveValue('configured')
+  await expect(page.locator('#notice-text')).toContainText('rights confirmations were cleared')
+
+  page.once('dialog', dialog => dialog.accept())
+  await saveAs(page, 'structural-authoring.berry.md', 'structural-authoring.berry.md.review.json')
+  const source = await page.evaluate(() => globalThis.__berryMarkTestFiles.text('structural-authoring.berry.md'))
+  expect(source).toContain('[[CB8 id=compiler-study-copy]]')
+  expect(source).toContain('[[SCRIPTURE id=compiler-study-reference-only-copy]]')
+  expect(source).toContain('[[SCRIPTURE id=compiler-study-provided-copy]]')
+  expect(source.match(/Usage Rights Confirmed: true/g)).toHaveLength(1)
+  expect(source).toContain('releaseAt: "2026-11-04T12:00:00Z"')
+  expect(source).toContain('approvalStatus: pending')
+  expect(source).not.toContain('Unapplied statement remains only on the original')
+  expect(source).not.toContain('This draft is local and not applied')
+})
+
+test('keyboard screen/block navigation and applied history preserve drafts, focus, and page scroll', async ({ page }) => {
+  await openFixture(page)
+  const prayer = page.locator('[data-block-id="compiler-prayer"]')
+  await fillPath(prayer, 'text', 'Synthetic unapplied prayer draft')
+  const statement = page.locator('[data-block-id="compiler-statement"]')
+  const statementInput = statement.locator('[data-path="fields.Text"]')
+  await statementInput.focus()
+  await statementInput.press('Control+Alt+ArrowDown')
+  await expect(page.locator('[data-block-id="compiler-comparison"]')).toBeFocused()
+  await page.locator('[data-block-id="compiler-comparison"]').press('Control+Alt+ArrowUp')
+  await expect(statement).toBeFocused()
+
+  await fillPath(statement, 'fields.Text', 'Applied synthetic statement revision')
+  await applyBlock(page, statement)
+  await expect(statement).not.toHaveAttribute('data-draft', 'true')
+  await statementInput.press('End')
+  await page.keyboard.insertText(' with a local edit')
+  await expect(statementInput).toHaveValue('Applied synthetic statement revision with a local edit')
+  await statementInput.press('Control+z')
+  await expect(statementInput).toHaveValue('Applied synthetic statement revision')
+  await statementInput.press('Control+Shift+z')
+  await expect(statementInput).toHaveValue('Applied synthetic statement revision with a local edit')
+  await statementInput.press('Control+z')
+  await expect(statement).not.toHaveAttribute('data-draft', 'true')
+  await statement.evaluate(node => node.focus())
+  await statement.press('Control+z')
+  await expect(statementInput).toHaveValue('Preserve **literal marker characters** as plain statement text.')
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic unapplied prayer draft')
+  await expect(page.locator('#history-status')).toContainText('Unapplied drafts are separate')
+  await statement.press('Control+Shift+z')
+  await expect(statementInput).toHaveValue('Applied synthetic statement revision')
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic unapplied prayer draft')
+
+  await page.locator('#add-screen-button').click()
+  await page.locator('#screen-label-input').fill('Second screen')
+  await page.locator('#screen-dialog-submit').click()
+  await page.getByRole('button', { name: 'Select Test', exact: true }).click()
+  await page.getByRole('button', { name: 'Select Test', exact: true }).press('ArrowDown')
+  await expect(page.locator('#screen-heading')).toHaveText('Second screen')
+  await expect(page.getByRole('button', { name: 'Select Second screen', exact: true })).toBeFocused()
+  await page.getByRole('button', { name: 'Select Second screen', exact: true }).press('ArrowUp')
+  await expect(page.locator('#screen-heading')).toHaveText('BM-TEST all Content Blocks')
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic unapplied prayer draft')
+
+  await fillPath(statement, 'fields.Text', 'Second synthetic statement revision')
+  const apply = statement.locator('[data-editor-action="apply-block"]')
+  await apply.evaluate(node => node.scrollIntoView({ block: 'center' }))
+  const before = await page.evaluate(() => globalThis.scrollY)
+  await applyBlock(page, statement)
+  await expect(page.locator('#notice-text')).toContainText('Applied 1 atomic Content Block operation')
+  expect(await page.evaluate(() => globalThis.scrollY)).toBe(before)
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic unapplied prayer draft')
+})
+
+
+test('block jump, global drafts, live regions, and sticky panels support long desktop authoring', async ({ page }) => {
+  await openFixture(page)
+  const jump = page.locator('#block-jump')
+  await expect(jump.locator('option')).toHaveCount(10)
+  await expect(page.locator('#draft-indicator')).toBeHidden()
+  await expect(page.locator('#validation-summary')).toHaveAttribute('role', 'status')
+  await expect(page.locator('#validation-summary')).toHaveAttribute('aria-live', 'polite')
+  await expect(page.locator('#validation-summary')).toHaveAttribute('aria-atomic', 'true')
+
+  const prayer = page.locator('[data-block-id="compiler-prayer"]')
+  await fillPath(prayer, 'text', 'Synthetic prayer retained during direct navigation')
+  await expect(page.locator('#draft-indicator')).toBeVisible()
+  await jump.selectOption('compiler-prayer')
+  await expect(prayer).toBeFocused()
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic prayer retained during direct navigation')
+  expect(await prayer.evaluate(node => node.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0)
+  expect(await prayer.evaluate(node => node.getBoundingClientRect().top)).toBeLessThan(1000)
+  expect(await page.evaluate(() => globalThis.scrollY)).toBeGreaterThan(0)
+
+  const panels = await page.evaluate(() => ['.screen-navigator', '.inspector'].map(selector => {
+    const panel = document.querySelector(selector)
+    const rect = panel.getBoundingClientRect()
+    return { position: getComputedStyle(panel).position, top: rect.top, bottom: rect.bottom }
+  }))
+  for (const panel of panels) {
+    expect(panel.position).toBe('sticky')
+    expect(panel.top).toBe(0)
+    expect(panel.bottom).toBeGreaterThan(0)
+  }
+
+  await jump.selectOption('compiler-rich-teaching')
+  const teaching = page.locator('[data-block-id="compiler-rich-teaching"]')
+  await expect(teaching).toBeFocused()
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic prayer retained during direct navigation')
+  await teaching.locator('[data-editor-action="rich-format"][data-format="link"]').first().click()
+  await expect(page.locator('#notice')).toHaveAttribute('role', 'alert')
+  await expect(page.locator('#notice')).toHaveAttribute('aria-live', 'assertive')
+  await page.locator('#dismiss-notice').click()
+  await expect(page.locator('#notice')).toHaveAttribute('role', 'status')
+  await expect(page.locator('#notice')).toHaveAttribute('aria-live', 'polite')
+
+  await applyBlock(page, prayer)
+  await expect(page.locator('#draft-indicator')).toBeHidden()
+  await expect(page.locator('#notice')).toHaveAttribute('role', 'status')
+  await page.locator('#challenge-title').fill('Synthetic metadata draft')
+  await expect(page.locator('#draft-indicator')).toBeVisible()
+  await page.locator('#challenge-title').fill('BM-TEST Complete Compiler Fixture')
+  await expect(page.locator('#draft-indicator')).toBeHidden()
+})
+
+test('narrow authoring keeps nested controls, rich lists, drafts, and dialogs within the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await openFixture(page)
+  const prayer = page.locator('[data-block-id="compiler-prayer"]')
+  await fillPath(prayer, 'text', 'Synthetic mobile prayer draft')
+  await expect(page.locator('#draft-indicator')).toBeVisible()
+
+  const jump = page.locator('#block-jump')
+  await jump.selectOption('compiler-study')
+  const study = page.locator('[data-block-id="compiler-study"]')
+  await expect(study).toBeFocused()
+  const nestedButtons = study.locator('.nested-item-heading .inline-controls .button')
+  expect(await nestedButtons.count()).toBeGreaterThan(0)
+  for (const button of await nestedButtons.all()) {
+    const box = await button.boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(375)
+    expect(box.height).toBeGreaterThanOrEqual(44)
+  }
+
+  await jump.selectOption('compiler-rich-teaching')
+  const listRemove = page.locator('[data-block-id="compiler-rich-teaching"] .rich-list-item > .button').first()
+  const listBox = await listRemove.boundingBox()
+  expect(listBox.x).toBeGreaterThanOrEqual(0)
+  expect(listBox.x + listBox.width).toBeLessThanOrEqual(375)
+  expect(listBox.height).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true)
+  expect(await page.locator('.screen-navigator').evaluate(node => getComputedStyle(node).position)).toBe('static')
+  expect(await page.locator('.inspector').evaluate(node => getComputedStyle(node).position)).toBe('static')
+  expect(await page.locator('#screen-list').evaluate(node => getComputedStyle(node).overflowY)).toBe('auto')
+
+  await page.locator('#add-block-button').click()
+  await expect(page.locator('#block-dialog')).toBeVisible()
+  await expect(page.locator('#block-type')).toBeFocused()
+  await page.locator('#block-type').press('Escape')
+  await expect(page.locator('#block-dialog')).not.toBeVisible()
+  await expect(page.locator('#add-block-button')).toBeFocused()
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic mobile prayer draft')
+  await expect(page.locator('#draft-indicator')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true)
+})
+
+
+test('sustained multi-screen authoring compiles, saves, reopens, and continues without losing work', async ({ page }) => {
+  test.setTimeout(60_000)
+  await openFixture(page)
+  const statement = page.locator('[data-block-id="compiler-statement"]')
+  await fillPath(statement, 'fields.Text', 'Synthetic statement retained across screen organization')
+
+  await page.locator('#add-screen-button').click()
+  await page.locator('#screen-label-input').fill('Response')
+  await page.locator('#screen-heading-input').fill('Synthetic practices of response')
+  await page.locator('#screen-dialog-submit').click()
+  await expect(page.locator('#screen-heading')).toHaveText('Synthetic practices of response')
+
+  const responseTeaching = await addBlock(page, 'CB1')
+  const responseTeachingId = await responseTeaching.getAttribute('data-block-id')
+  await responseTeaching.locator('[data-rich-inline]').fill('Grace forms attentive and truthful practice.')
+  await applyBlock(page, responseTeaching)
+  const responsePrayer = await addBlock(page, 'CB9')
+  const responsePrayerId = await responsePrayer.getAttribute('data-block-id')
+  await fillPath(responsePrayer, 'text', 'Receive wisdom with humility and practice it with patience.')
+  await applyBlock(page, responsePrayer)
+
+  await page.getByRole('button', { name: 'Select Test', exact: true }).click()
+  await expect(statement.locator('[data-path="fields.Text"]')).toHaveValue('Synthetic statement retained across screen organization')
+  await applyBlock(page, statement)
+  await page.locator('#undo-button').click()
+  await expect(statement.locator('[data-path="fields.Text"]')).toHaveValue('Preserve **literal marker characters** as plain statement text.')
+  await page.locator('#redo-button').click()
+  await expect(statement.locator('[data-path="fields.Text"]')).toHaveValue('Synthetic statement retained across screen organization')
+
+  await page.getByRole('button', { name: 'Select Response', exact: true }).click()
+  await expect(page.locator(`[data-block-id="${responseTeachingId}"] [data-rich-inline]`)).toHaveText('Grace forms attentive and truthful practice.')
+  await expect(page.locator(`[data-block-id="${responsePrayerId}"] [data-path="text"]`)).toHaveValue('Receive wisdom with humility and practice it with patience.')
+  await page.locator('#preflight-button').click()
+  await expect(page.locator('#preflight-status')).toContainText('Compilation succeeded')
+  await saveAs(page, 'sustained-authoring.berry.md', 'sustained-authoring.berry.md.review.json')
+
+  await page.evaluate(() => {
+    globalThis.__berryMarkTestFiles.nextOpen(['sustained-authoring.berry.md', 'sustained-authoring.berry.md.review.json'])
+  })
+  await page.locator('#open-button').click()
+  await expect(page.locator('#document-name')).toHaveText('sustained-authoring.berry.md')
+  await page.getByRole('button', { name: 'Select Response', exact: true }).click()
+  const reopenedPrayer = page.locator(`[data-block-id="${responsePrayerId}"]`)
+  await fillPath(reopenedPrayer, 'text', 'Continued after reopen: practice patience with courage and hope.')
+  await applyBlock(page, reopenedPrayer)
+  await page.locator('#save-button').click()
+  await expect(page.locator('#notice-text')).toContainText('Read-back verification passed')
+  const source = await page.evaluate(() => globalThis.__berryMarkTestFiles.text('sustained-authoring.berry.md'))
+  expect(source).toContain('Synthetic statement retained across screen organization')
+  expect(source).toContain('Grace forms attentive and truthful practice.')
+  expect(source).toContain('Continued after reopen: practice patience with courage and hope.')
+  expect(source).not.toContain('Receive wisdom with humility and practice it with patience.')
 })
 
 test('rebasing after Undo applies only the locally edited statement field', async ({ page }) => {
@@ -360,8 +804,9 @@ test('a graphical link wraps ordinary, bold, italic and whitespace in one span a
   await select(18, 24)
   await block.getByRole('button', { name: 'Italic in Teaching rich text block 1' }).click()
   await select(0, 24)
-  page.once('dialog', dialog => dialog.accept('https://example.com/authoring'))
   await block.getByRole('button', { name: 'Link in Teaching rich text block 1' }).click()
+  await page.locator('#link-url').fill('https://example.com/authoring')
+  await page.locator('#apply-link-button').click()
   await applyBlock(page, block)
   const hyperlink = inline.locator('a')
   await expect(hyperlink).toHaveCount(1)

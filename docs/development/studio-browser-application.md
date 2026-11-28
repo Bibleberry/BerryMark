@@ -1,6 +1,6 @@
 # BerryMark Studio — Installation, Startup, and Author Workflow
 
-Build 03 is a local Chromium application for graphical manuscript authoring, screen and Content Block organization, exact session history, read-only compilation preflight, and source-safe saving. It does not replace the `.berry.md` manuscript with a database or another authoring format.
+Build 04 is a local Chromium application for sustained graphical manuscript authoring, rich-text and keyboard productivity, screen and Content Block organization, exact applied-session history, read-only compilation preflight, and source-safe saving. It does not replace the `.berry.md` manuscript with a database or another authoring format.
 
 ## Requirements
 
@@ -103,7 +103,17 @@ Edit fields locally, then choose **Apply block changes**. Studio submits the blo
 
 Block-level **up**, **down**, **Remove**, and **Move to** controls operate on the applied document. Reordering and cross-screen moves preserve semantic identity and therefore deterministic compiler `_key` values.
 
+**Add before** and **Add after** insert at an explicit position without requiring a later reorder. The insertion dialog remembers the last selected block type and explains the destination. **Duplicate** copies only the block's last applied content immediately after the original. It does not copy an unapplied draft. The document engine generates fresh top-level and nested semantic IDs, clears CB2/CB8 Scripture rights confirmations, and resets configured Scripture practice to `notConfigured`; editorial approval and publication metadata are not duplicated into new claims.
+
 Optional fields distinguish **Authored value** from **Missing**. Required fields may remain empty in an incomplete but structurally safe working document. Scripture rights confirmation records an author assertion only; Studio does not independently verify a license.
+
+### Sustained navigation and draft visibility
+
+- **Jump to Content Block** lists each block's position, type, and semantic ID. Selecting an entry focuses and reveals that block without applying, resetting, or discarding drafts.
+- On a screen-name button, **ArrowUp**, **ArrowDown**, **Home**, and **End** move between screens. **Ctrl/⌘ Alt PageUp/PageDown** provides the same navigation from the document.
+- **Ctrl/⌘ Alt ArrowUp/ArrowDown** moves focus between blocks. **Ctrl/⌘ Alt A** inserts after the current block, or appends when no block is active. **Ctrl/⌘ Alt D** duplicates the current block's applied content.
+- On wide screens, screen navigation and document information/diagnostics remain available in independently scrollable sticky panels during deep page scrolling. Narrow layouts keep the inspector in normal document flow, bound the screen list, and reflow block, nested-item, and rich-list controls without horizontal page overflow.
+- The global **Unapplied drafts** indicator remains visible whenever metadata or any block contains local edits. It is distinct from **Unsaved changes**, which describes applied working-document changes not yet written to disk.
 
 ### Draft conflicts and reset
 
@@ -120,16 +130,22 @@ Rerenders, unrelated edits, undo/redo, compilation preflight, and cancelled save
 CB1, CB4 left/right bodies, and CB8 bodies use the server-provided rich-text projection. The graphical editor supports:
 
 - Paragraphs and level 2/3 headings.
-- Bold, italic, and inline code.
-- Absolute HTTP(S) links.
-- Representable line breaks.
-- Plain-text paste and safe DOM text insertion.
+- Single-paragraph block quotations and flat ordered/unordered lists starting at 1.
+- Bold, italic, and inline code through toolbar controls or **Ctrl/⌘ B** and **Ctrl/⌘ I**.
+- Absolute HTTP(S) links through **Ctrl/⌘ K** or the Link toolbar control, including editing and removing an existing link.
+- Structural **Enter** to split paragraphs or create adjacent list items while preserving inline formatting and restoring the caret.
+- Representable line breaks, plain-text paste, and safe DOM text insertion.
+- Keyboard-navigable formatting toolbars with pressed-state formatting feedback and selection/caret restoration across local rerenders.
 
-The browser edits only a transient graphical model. It does not parse or serialize BerryMark source. Server-side projection and serialization remain the sole rich-text boundary. A link can span ordinary, bold, and italic text, including spaces between them. Studio verifies that edited rich text reparses with the same text, marks, links, and structure. If Markdown cannot represent the edit, such as a paragraph beginning with four ASCII spaces, Apply rejects the entire group and keeps the draft for revision. Unsupported source, ambiguous inline-code combinations, and regions with editorial comments remain read-only.
+The browser edits only a transient graphical model. It does not parse or serialize BerryMark source. Server-side projection and serialization remain the sole rich-text boundary. A link can span ordinary, bold, and italic text, including spaces between them. Studio verifies that edited rich text reparses with the same text, marks, links, and structure. If Markdown cannot represent the edit, such as a paragraph beginning with four ASCII spaces, Apply rejects the entire group and keeps the draft for revision.
+
+Nested/task/loose/multi-block lists, ordered lists not starting at 1, multi-paragraph quotations, comments, code fences, HTML, images, level-one headings, ambiguous inline-code/mark combinations, and editorial-comment regions remain read-only so applying another edit cannot normalize or discard them.
 
 ## Undo, redo, and compilation preflight
 
-**Undo** and **Redo** restore exact source and serialized review-state checkpoints for applied session mutations. History is limited to the current in-memory session and at most 100 checkpoints. Revisions increase monotonically, including during undo/redo; a new applied change clears redo history. Unapplied form drafts are not history checkpoints and are preserved separately where possible.
+**Undo applied** and **Redo applied** restore exact source and serialized review-state checkpoints for applied session mutations. History is limited to the current in-memory session and at most 100 checkpoints. Revisions increase monotonically, including during undo/redo; a new applied change clears redo history. Unapplied form drafts are not history checkpoints and are preserved separately where possible.
+
+Outside native editing fields and dialogs, **Ctrl/⌘ Z** undoes applied document history and **Ctrl/⌘ Shift Z** or **Ctrl+Y** redoes it. Inside an input, textarea, or contenteditable region, those shortcuts retain the browser's native local-editing behavior. The visible history explanation distinguishes these two scopes.
 
 **Compile preflight** runs the existing pure compiler against the current applied source. Its result is bound to the document revision and source SHA-256. It does not write either file, modify source or review state, contact Sanity, create an import, or grant editorial/publication readiness. Edit the document after a preflight before relying on a new result.
 
@@ -174,4 +190,4 @@ npm run test:browser
 BERRYMARK_CHROMIUM_PATH=/path/to/chromium npm run test:browser
 ```
 
-The tests use in-memory picker handles for browser interactions and failure injection. Real disk encoding and interruption behavior is tested separately by `test/studio-review-state-file.test.js`. See the [Build 03 verification record](studio-build-03-verification.md) for executed results and remaining manual checks.
+The tests use in-memory picker handles for browser interactions and failure injection. Real disk encoding and interruption behavior is tested separately by `test/studio-review-state-file.test.js`. See the [Build 04 verification record](studio-build-04-verification.md) for executed results and remaining manual checks.

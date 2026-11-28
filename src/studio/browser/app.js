@@ -2,12 +2,23 @@ import { studioApi } from './api-client.js'
 import { renderBlocks } from './block-view.js'
 import {
   applyLocalEditorAction,
+  applyRichLink,
   captureEditorData,
+  changeRichBlockType,
   createEditorData,
+  formatRichInline,
   formatRichSelection,
-  renderBlockEditors
+  prepareRichLink,
+  rememberRichSelection,
+  renderBlockEditors,
+  restoreRichCaret,
+  richCaretOffset,
+  richEditorForControl,
+  splitRichAtSelection,
+  updateRichToolbar
 } from './block-editor.js'
 import {
+  BLOCK_NAMES,
   BLOCK_TYPES,
   buildBlockOperations,
   creationSpec,
@@ -32,9 +43,16 @@ const state = {
   blockDrafts: new Map(),
   preflight: null,
   focusAfterRender: null,
+  revealFocusAfterRender: false,
+  renderedDocumentId: null,
+  renderedScreenId: null,
+  screenPositions: new Map(),
   busy: false,
   screenDialogMode: null,
-  saveDialog: null
+  blockDialog: null,
+  lastBlockType: 'CB1',
+  saveDialog: null,
+  linkDialog: null
 }
 
 function isDirty() {
@@ -49,6 +67,10 @@ function hasUnappliedDrafts() {
   return Boolean(state.metadataDraft || hasUnappliedBlockDrafts())
 }
 
+function updateGlobalDraftIndicator() {
+  byId('draft-indicator').hidden = !hasUnappliedDrafts()
+}
+
 function findBlock(id) {
   for (const screen of state.document?.screens ?? []) {
     const block = screen.blocks.find(item => item.id === id)
@@ -61,24 +83,85 @@ function currentFocusToken() {
   const active = document.activeElement
   if (!active || active === document.body) return null
   if (active.id) return { id: active.id }
-  if (active.dataset.focusKey) return { focusKey: active.dataset.focusKey }
-  return null
+  if (!active.dataset.focusKey) return null
+  const blockId = active.closest('.block-editor')?.dataset.blockId
+  const token = { blockId, focusKey: active.dataset.focusKey }
+  if (active.matches('[data-rich-inline]')) token.richOffset = richCaretOffset(active)
+  if (active.selectionStart != null) {
+    token.fieldSelection = [active.selectionStart, active.selectionEnd, active.selectionDirection]
+  }
+  return token
 }
 
 function restoreFocus(token) {
-  if (!token) return
-  const target = token.id ? byId(token.id) : [...document.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === token.focusKey)
+  if (!token) return null
+  let target = token.id ? byId(token.id) : null
+  if (token.blockId) {
+    const article = [...byId('block-list').children].find(node => node.dataset.blockId === token.blockId)
+    if (!article) return null
+    target = article.dataset.focusKey === token.focusKey ? article
+      : [...article.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === token.focusKey)
+  } else if (token.focusKey) {
+    target = [...document.querySelectorAll('[data-focus-key]')].find(node =>
+      node.dataset.focusKey === token.focusKey && !node.closest('.block-editor'))
+  }
   target?.focus({ preventScroll: true })
+  if (target && document.activeElement === target) {
+    if (target.matches('[data-rich-inline]')) restoreRichCaret(target, token.richOffset ?? 0)
+    if (token.fieldSelection) target.setSelectionRange(...token.fieldSelection)
+  }
+  return target ?? null
+}
+
+function captureWorkspacePosition() {
+  const workspace = byId('workspace')
+  const internal = workspace.scrollHeight > workspace.clientHeight + 1
+  const visibleTop = internal ? workspace.getBoundingClientRect().top : 0
+  const articles = [...byId('block-list').querySelectorAll('.content-block')]
+  const anchor = articles.find(article => article.getBoundingClientRect().bottom > visibleTop) ?? articles[0]
+  return {
+    scrollTop: workspace.scrollTop,
+    pageY: globalThis.scrollY,
+    internal,
+    blockId: anchor?.dataset.blockId ?? null,
+    offset: anchor ? anchor.getBoundingClientRect().top - visibleTop : 0
+  }
+}
+
+function restoreWorkspacePosition(position) {
+  if (!position) return
+  const workspace = byId('workspace')
+  globalThis.scrollTo({ top: position.pageY })
+  workspace.scrollTop = position.scrollTop
+  const article = position.blockId
+    ? [...byId('block-list').querySelectorAll('.content-block')].find(node => node.dataset.blockId === position.blockId)
+    : null
+  if (!article) return
+  const internal = workspace.scrollHeight > workspace.clientHeight + 1
+  const visibleTop = internal ? workspace.getBoundingClientRect().top : 0
+  const offset = article.getBoundingClientRect().top - visibleTop
+  if (internal) workspace.scrollTop += offset - position.offset
+  else globalThis.scrollBy({ top: offset - position.offset })
+}
+
+function positionKey(documentId, screenId) {
+  return `${documentId ?? 'none'}:${screenId ?? 'none'}`
 }
 
 function showNotice(message, kind = 'info') {
+  const notice = byId('notice')
   byId('notice-text').textContent = message
-  byId('notice').dataset.kind = kind
-  byId('notice').hidden = false
+  notice.dataset.kind = kind
+  notice.setAttribute('role', kind === 'error' ? 'alert' : 'status')
+  notice.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite')
+  notice.hidden = false
 }
 
 function clearNotice() {
-  byId('notice').hidden = true
+  const notice = byId('notice')
+  notice.hidden = true
+  notice.setAttribute('role', 'status')
+  notice.setAttribute('aria-live', 'polite')
   byId('notice-text').textContent = ''
 }
 
@@ -98,6 +181,15 @@ function currentScreen() {
   return state.document?.screens.find(screen => screen.id === state.selectedScreenId) ?? state.document?.screens[0] ?? null
 }
 
+function selectScreen(id) {
+  if (!state.document?.screens.some(screen => screen.id === id)) return
+  captureActiveBlockDraft()
+  state.selectedScreenId = id
+  state.focusAfterRender = { focusKey: `screen:${id}:select` }
+  state.revealFocusAfterRender = false
+  render()
+}
+
 function confirmAction(message) {
   return globalThis.confirm(message)
 }
@@ -106,9 +198,12 @@ function navigateToDiagnostic(target) {
   const located = findBlock(target.blockId)
   if (!located) return
   state.selectedScreenId = located.screen.id
-  state.focusAfterRender = target.nestedId
-    ? `nested:${target.nestedId}:first`
-    : target.section ? `section:${target.section}:title` : `block:${target.blockId}:apply`
+  state.focusAfterRender = {
+    blockId: target.blockId,
+    focusKey: target.nestedId
+      ? `nested:${target.nestedId}:first`
+      : target.section ? `section:${target.section}:title` : 'apply'
+  }
   render()
   const article = [...byId('block-list').querySelectorAll('.content-block')].find(node => node.dataset.blockId === target.blockId)
   article?.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -174,6 +269,7 @@ function updateDraftIndicators(article, draft) {
   const note = article.querySelector('.block-draft-note')
   if (note && draft?.dirty) note.textContent = `Unapplied edits · based on revision ${draft.baseRevision}. Apply commits this block as one atomic group.`
   if (note && !draft?.dirty) note.textContent = 'Edit fields locally, then Apply. Saving the manuscript remains a separate action.'
+  updateGlobalDraftIndicator()
 }
 
 function renderPreflight() {
@@ -215,10 +311,9 @@ function renderScreens() {
     item.className = 'screen-item'
     item.dataset.selected = String(screen.id === currentScreen()?.id)
     item.dataset.screenId = screen.id
-    const select = createButton('', 'screen-select', () => {
-      state.selectedScreenId = screen.id
-      render()
-    }, `Select ${screenName(screen)}`)
+    const select = createButton('', 'screen-select', () => selectScreen(screen.id), `Select ${screenName(screen)}`)
+    select.dataset.focusKey = `screen:${screen.id}:select`
+    select.setAttribute('aria-current', screen.id === currentScreen()?.id ? 'page' : 'false')
     const number = document.createElement('span')
     number.className = 'screen-number'
     number.textContent = String(index + 1).padStart(2, '0')
@@ -248,6 +343,24 @@ function renderScreens() {
   })
 }
 
+function renderBlockJump(screen) {
+  const select = byId('block-jump')
+  const blocks = screen?.blocks ?? []
+  select.replaceChildren()
+  const placeholder = document.createElement('option')
+  placeholder.value = ''
+  placeholder.textContent = blocks.length ? 'Choose a Content Block…' : 'No Content Blocks'
+  select.append(placeholder)
+  blocks.forEach((block, index) => {
+    const option = document.createElement('option')
+    option.value = block.id
+    option.textContent = `Block ${index + 1} of ${blocks.length} · ${BLOCK_NAMES[block.type] ?? block.type} · ${block.id}`
+    select.append(option)
+  })
+  select.value = ''
+  select.disabled = !blocks.length || state.busy
+}
+
 const metadataControls = ['challenge-title', 'challenge-slug', 'challenge-type', 'summary-state', 'challenge-summary']
 
 function readMetadataForm() {
@@ -258,6 +371,7 @@ function updateMetadataDraft() {
   const form = readMetadataForm()
   state.metadataDraft = metadataControls.some(id => form[id] !== state.metadataBaseline[id]) ? form : null
   byId('metadata-draft-note').hidden = !state.metadataDraft
+  updateGlobalDraftIndicator()
 }
 
 function renderMetadata() {
@@ -353,6 +467,10 @@ function renderDiagnostics() {
 }
 
 function render() {
+  const priorDocumentId = state.renderedDocumentId
+  const priorScreenId = state.renderedScreenId
+  const priorPosition = captureWorkspacePosition()
+  if (priorDocumentId && priorScreenId) state.screenPositions.set(positionKey(priorDocumentId, priorScreenId), priorPosition)
   const document = state.document
   const selected = currentScreen()
   if (selected && state.selectedScreenId !== selected.id) state.selectedScreenId = selected.id
@@ -361,6 +479,7 @@ function render() {
   byId('no-screen-view').hidden = !document || Boolean(selected)
   byId('document-name').textContent = document?.filename ?? 'No document open'
   byId('unsaved-indicator').hidden = !isDirty()
+  updateGlobalDraftIndicator()
   byId('save-button').disabled = !document || state.busy
   byId('save-as-button').disabled = !document || state.busy
   byId('new-button').disabled = state.busy
@@ -372,6 +491,9 @@ function render() {
   byId('empty-add-block').disabled = !selected || !document?.editable || state.busy
   byId('undo-button').disabled = !document?.canUndo || state.busy
   byId('redo-button').disabled = !document?.canRedo || state.busy
+  byId('history-status').textContent = hasUnappliedDrafts()
+    ? 'Unapplied drafts are separate and preserved by applied-history undo/redo.'
+    : 'Undo/redo changes applied document state; field drafts use native editing undo.'
   const status = document?.status ?? 'empty'
   byId('validation-summary').dataset.status = status
   byId('validation-text').textContent = {
@@ -383,6 +505,7 @@ function render() {
   byId('validation-summary').querySelector('.status-symbol').textContent = { empty: '—', valid: '✓', incomplete: '!', unsupported: '×' }[status]
 
   renderScreens()
+  renderBlockJump(selected)
   if (document && selected) {
     const index = document.screens.indexOf(selected)
     byId('screen-position').textContent = `Screen ${index + 1} of ${document.screens.length} · ${selected.blocks.length} Content ${selected.blocks.length === 1 ? 'Block' : 'Blocks'}`
@@ -405,8 +528,25 @@ function render() {
   renderDiagnostics()
   renderPreflight()
   const pendingFocus = state.focusAfterRender
+  const revealFocus = state.revealFocusAfterRender
   state.focusAfterRender = null
-  if (pendingFocus) restoreFocus({ focusKey: pendingFocus })
+  state.revealFocusAfterRender = false
+  const focused = restoreFocus(pendingFocus)
+  if (focused && revealFocus) focused.scrollIntoView({ block: 'nearest' })
+  const nextDocumentId = document?.id ?? null
+  const nextScreenId = selected?.id ?? null
+  if (priorDocumentId === nextDocumentId && priorScreenId === nextScreenId && !revealFocus) {
+    restoreWorkspacePosition(priorPosition)
+  } else if (priorDocumentId === nextDocumentId && priorScreenId !== nextScreenId) {
+    const savedPosition = state.screenPositions.get(positionKey(nextDocumentId, nextScreenId))
+    if (savedPosition) restoreWorkspacePosition(savedPosition)
+    else {
+      byId('workspace').scrollTop = 0
+      globalThis.scrollTo({ top: 0 })
+    }
+  }
+  state.renderedDocumentId = nextDocumentId
+  state.renderedScreenId = nextScreenId
 }
 
 async function runBusy(action) {
@@ -432,10 +572,11 @@ function adoptDocument(document, {
   reviewRecovery = null,
   hostDiagnostics = [],
   metadataDraft = null,
-  blockDrafts = null
+  blockDrafts = null,
+  selectedScreenId = document.screens[0]?.id ?? null
 } = {}) {
   state.document = document
-  state.selectedScreenId = document.screens[0]?.id ?? null
+  state.selectedScreenId = selectedScreenId
   state.savedDigest = savedDigest
   state.manuscriptHandle = manuscriptHandle
   state.reviewHandle = reviewHandle
@@ -445,6 +586,8 @@ function adoptDocument(document, {
   state.blockDrafts = blockDrafts ?? new Map()
   state.preflight = null
   state.focusAfterRender = null
+  state.revealFocusAfterRender = false
+  state.screenPositions = new Map()
   state.partialSave = null
 }
 
@@ -753,7 +896,8 @@ async function saveDocument(saveAsRequested = false, destinations = null) {
         reviewHandle,
         reviewRecovery: reviewReadback,
         metadataDraft: state.metadataDraft,
-        blockDrafts: state.blockDrafts
+        blockDrafts: state.blockDrafts,
+        selectedScreenId: state.selectedScreenId
       })
       showNotice('Saved the manuscript and finalized its matching review companion. Read-back verification passed.', 'success')
     } catch (error) {
@@ -764,8 +908,11 @@ async function saveDocument(saveAsRequested = false, destinations = null) {
   })
 }
 
-function openAddBlockDialog() {
-  if (!currentScreen() || !state.document?.editable) return
+function openAddBlockDialog({ screenId = currentScreen()?.id, index = null, anchorId = null, position = 'append' } = {}) {
+  const screen = state.document?.screens.find(item => item.id === screenId)
+  if (!screen || !state.document?.editable) return
+  captureActiveBlockDraft()
+  state.blockDialog = { screenId: screen.id, index: index ?? screen.blocks.length, anchorId, position }
   const select = byId('block-type')
   select.replaceChildren()
   for (const [type, name, description] of BLOCK_TYPES) {
@@ -775,7 +922,16 @@ function openAddBlockDialog() {
     option.title = description
     select.append(option)
   }
-  byId('block-type-description').textContent = BLOCK_TYPES[0][2]
+  select.value = state.lastBlockType
+  byId('block-type-description').textContent = BLOCK_TYPES.find(([type]) => type === select.value)?.[2] ?? ''
+  const anchor = anchorId ? findBlock(anchorId)?.block : null
+  byId('block-dialog-title').textContent = anchor
+    ? `Add ${position} ${BLOCK_NAMES[anchor.type] ?? anchor.type}`
+    : 'Add a Content Block'
+  byId('block-position-note').textContent = anchor
+    ? `The new block will be inserted ${position} ${anchor.id}. Existing semantic IDs and unapplied drafts remain unchanged.`
+    : `The new block will be appended to ${screenName(screen)}. Its semantic ID is generated by the document engine.`
+  byId('block-dialog-submit').textContent = 'Add block'
   byId('block-dialog').showModal()
   select.focus()
 }
@@ -783,20 +939,24 @@ function openAddBlockDialog() {
 async function submitBlock(event) {
   event.preventDefault()
   const type = byId('block-type').value
-  const screen = currentScreen()
-  if (!screen || !type) return
+  const context = state.blockDialog
+  const screen = state.document?.screens.find(item => item.id === context?.screenId)
+  if (!screen || !type || !context) return
+  state.lastBlockType = type
   byId('block-dialog').close()
   await runBusy(async () => {
     try {
       const response = await studioApi.mutate(state.document, 'block.add', {
         screenId: screen.id,
+        index: context.index,
         spec: creationSpec(type)
       })
       state.document = response
       state.selectedScreenId = screen.id
-      state.focusAfterRender = `block:${response.result}:apply`
+      state.focusAfterRender = { blockId: response.result, focusKey: 'block' }
+      state.revealFocusAfterRender = true
       state.hostDiagnostics = []
-      showNotice(`${type} added with stable semantic ID ${response.result}. Populate it and Apply its changes; incomplete working states are allowed.`, 'success')
+      showNotice(`${type} added ${context.position === 'append' ? 'at the end of the screen' : `${context.position} ${context.anchorId}`} with stable semantic ID ${response.result}. Populate it and Apply its changes; incomplete working states are allowed.`, 'success')
     } catch (error) {
       showNotice(meaningfulFileError(error), 'error')
     }
@@ -830,7 +990,7 @@ async function applyBlock(article) {
       state.document = response
       state.blockDrafts.delete(id)
       state.hostDiagnostics = []
-      state.focusAfterRender = `block:${id}:apply`
+      state.focusAfterRender = { blockId: id, focusKey: 'apply' }
       showNotice(`Applied ${operations.length} atomic Content Block ${operations.length === 1 ? 'operation' : 'operations'}. Save to write them to the manuscript.`, 'success')
     } catch (error) {
       if (error.status === 409) {
@@ -852,13 +1012,38 @@ async function applyBlock(article) {
   })
 }
 
+async function duplicateBlock(id) {
+  const located = findBlock(id)
+  if (!located || !state.document?.editable) return
+  captureActiveBlockDraft()
+  const hadUnappliedDraft = Boolean(state.blockDrafts.get(id)?.dirty)
+  await runBusy(async () => {
+    try {
+      const response = await studioApi.mutate(state.document, 'block.duplicate', {
+        id, expectedTargetDigest: state.document.targets[id]
+      })
+      state.document = response
+      state.selectedScreenId = located.screen.id
+      state.focusAfterRender = { blockId: response.result, focusKey: 'block' }
+      state.revealFocusAfterRender = true
+      state.hostDiagnostics = []
+      const scriptureReset = ['CB2', 'CB8'].includes(located.block.type)
+        ? ' Scripture rights confirmations were cleared and configured practice was reset for explicit author review.'
+        : ''
+      showNotice(`Duplicated the last applied ${id} as ${response.result}; the engine generated every semantic ID.${hadUnappliedDraft ? ' The original block’s unapplied draft was preserved and not copied.' : ''}${scriptureReset}`, 'success')
+    } catch (error) {
+      showNotice(meaningfulFileError(error), 'error')
+    }
+  })
+}
+
 async function moveBlock(id, destinationScreenId, index) {
   if (!state.document?.editable) return
   await runBusy(async () => {
     try {
       state.document = await studioApi.mutate(state.document, 'block.move', { id, destinationScreenId, index })
       state.selectedScreenId = destinationScreenId
-      state.focusAfterRender = `block:${id}:apply`
+      state.focusAfterRender = { blockId: id, focusKey: 'apply' }
       showNotice('Content Block order updated. Its semantic ID and compiler key are unchanged.', 'success')
     } catch (error) {
       showNotice(meaningfulFileError(error), 'error')
@@ -874,7 +1059,7 @@ async function removeBlock(id) {
     try {
       state.document = await studioApi.mutate(state.document, 'block.remove', { id })
       state.blockDrafts.delete(id)
-      state.focusAfterRender = 'add-block-button'
+      state.focusAfterRender = { focusKey: 'add-block-button' }
       showNotice('Content Block removed from the working document. Save to write the change.', 'success')
     } catch (error) {
       showNotice(meaningfulFileError(error), 'error')
@@ -896,7 +1081,7 @@ function rebaseBlockDraft(id, decision) {
     draft.rebaseDigest = digest
     draft.rebaseResolutions = resolutions
     draft.rebaseConflicts = conflicts
-    state.focusAfterRender = `block:${id}:conflict`
+    state.focusAfterRender = { blockId: id, focusKey: 'conflict' }
     render()
     showNotice('Choose how to resolve each overlapping change before applying the draft.', 'error')
     return
@@ -911,7 +1096,7 @@ function rebaseBlockDraft(id, decision) {
   draft.rebaseResolutions = new Map()
   draft.dirty = !sameEditorValue(data, current)
   if (!draft.dirty) state.blockDrafts.delete(id)
-  state.focusAfterRender = `block:${id}:apply`
+  state.focusAfterRender = { blockId: id, focusKey: 'apply' }
   render()
   showNotice(draft.dirty
     ? 'Draft rebased. Untouched fields now show their current values. Review and apply the remaining edits.'
@@ -950,6 +1135,48 @@ async function runPreflight() {
   })
 }
 
+function openRichLinkDialog(editable) {
+  const context = editable ? prepareRichLink(editable) : null
+  if (!context) {
+    showNotice('Place the cursor in a link or select text inside the rich-text block first.', 'error')
+    return
+  }
+  if (!context.canSubmit) {
+    showNotice('Select text to create a link, or place the cursor inside an existing link to edit it.', 'error')
+    return
+  }
+  state.linkDialog = { editable }
+  byId('link-dialog-title').textContent = context.existing ? 'Edit hyperlink' : 'Create hyperlink'
+  byId('link-url').value = context.href
+  byId('link-selection-note').textContent = context.existing
+    ? 'This existing link can be updated or removed. Its text is selected for editing.'
+    : 'The selected text will become the link label.'
+  byId('remove-link-button').hidden = !context.existing
+  byId('link-dialog').showModal()
+  byId('link-url').focus()
+  byId('link-url').select()
+}
+
+function finishRichLink(remove = false) {
+  const editable = state.linkDialog?.editable
+  if (!editable) return
+  const value = byId('link-url').value.trim()
+  if (!remove && !value) return
+  byId('link-dialog').close()
+  state.linkDialog = null
+  const article = editable.closest('.block-editor')
+  try {
+    if (!applyRichLink(editable, value, remove)) {
+      showNotice('Select link text or place the cursor inside an existing link. No formatting changed.', 'error')
+      return
+    }
+    updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
+    updateRichToolbar(editable)
+  } catch (error) {
+    showNotice(error.message, 'error')
+  }
+}
+
 byId('new-button').addEventListener('click', openNewDialog)
 byId('welcome-new').addEventListener('click', openNewDialog)
 byId('open-button').addEventListener('click', openDocument)
@@ -973,8 +1200,34 @@ byId('edit-screen-button').addEventListener('click', () => openScreenDialog('edi
 byId('add-block-button').addEventListener('click', openAddBlockDialog)
 byId('empty-add-block').addEventListener('click', openAddBlockDialog)
 byId('block-form').addEventListener('submit', submitBlock)
+byId('block-jump').addEventListener('change', event => {
+  const id = event.target.value
+  event.target.value = ''
+  if (!id) return
+  captureActiveBlockDraft()
+  const article = [...byId('block-list').querySelectorAll('.content-block')].find(node => node.dataset.blockId === id)
+  if (!article) return
+  article.focus({ preventScroll: true })
+  article.scrollIntoView({ block: 'start' })
+})
+byId('link-form').addEventListener('submit', event => {
+  event.preventDefault()
+  finishRichLink(false)
+})
+byId('remove-link-button').addEventListener('click', () => finishRichLink(true))
 byId('block-type').addEventListener('change', () => {
   byId('block-type-description').textContent = BLOCK_TYPES.find(([type]) => type === byId('block-type').value)?.[2] ?? ''
+})
+byId('screen-list').addEventListener('keydown', event => {
+  const select = event.target.closest('.screen-select')
+  if (!select || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  const screens = state.document?.screens ?? []
+  const current = screens.findIndex(screen => screen.id === select.closest('.screen-item').dataset.screenId)
+  if (current < 0) return
+  event.preventDefault()
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? screens.length - 1
+    : Math.max(0, Math.min(screens.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1)))
+  if (screens[next]) selectScreen(screens[next].id)
 })
 byId('undo-button').addEventListener('click', () => performHistory('undo'))
 byId('redo-button').addEventListener('click', () => performHistory('redo'))
@@ -994,10 +1247,21 @@ byId('block-list').addEventListener('click', async event => {
     const index = screen.blocks.findIndex(block => block.id === id)
     return moveBlock(id, screen.id, index + (action === 'block-up' ? -1 : 1))
   }
+  if (action === 'block-add-before' || action === 'block-add-after') {
+    const screen = currentScreen()
+    const index = screen.blocks.findIndex(block => block.id === id)
+    return openAddBlockDialog({
+      screenId: screen.id,
+      index: index + (action === 'block-add-after' ? 1 : 0),
+      anchorId: id,
+      position: action === 'block-add-after' ? 'after' : 'before'
+    })
+  }
+  if (action === 'block-duplicate') return duplicateBlock(id)
   if (action === 'block-remove') return removeBlock(id)
   if (action === 'reset-draft') {
     state.blockDrafts.delete(id)
-    state.focusAfterRender = `block:${id}:apply`
+    state.focusAfterRender = { blockId: id, focusKey: 'apply' }
     render()
     return
   }
@@ -1007,8 +1271,12 @@ byId('block-list').addEventListener('click', async event => {
   }
   if (action === 'rich-format') {
     try {
-      if (formatRichSelection(control)) updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
-      else showNotice('Select text inside the rich-text block before applying formatting.')
+      if (control.dataset.format === 'link') {
+        openRichLinkDialog(richEditorForControl(control))
+      } else if (formatRichSelection(control)) {
+        updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
+        updateRichToolbar(richEditorForControl(control))
+      } else showNotice('Select text inside the rich-text block before applying formatting. Bold and italic also apply at the cursor for subsequent typing.')
     } catch (error) {
       showNotice(error.message, 'error')
     }
@@ -1018,7 +1286,7 @@ byId('block-list').addEventListener('click', async event => {
   if (!draft) return
   const focus = applyLocalEditorAction(article, draft.data, control)
   draft.dirty = true
-  state.focusAfterRender = focus
+  state.focusAfterRender = focus ? { blockId: id, focusKey: focus } : null
   render()
 })
 byId('block-list').addEventListener('input', event => {
@@ -1040,17 +1308,64 @@ byId('block-list').addEventListener('change', event => {
     updateDraftIndicators(article, captureBlockDraft(article))
   }
   if (event.target.matches('[data-rich-block-type]')) {
-    updateDraftIndicators(article, captureBlockDraft(article))
-    const inline = event.target.closest('.rich-block').querySelector('[data-rich-inline]')
-    inline.classList.toggle('rich-heading-2', event.target.value === 'heading2')
-    inline.classList.toggle('rich-heading-3', event.target.value === 'heading3')
+    const draft = captureBlockDraft(article, { force: true })
+    const row = event.target.closest('.rich-block')
+    const region = event.target.closest('[data-rich-region]').dataset.richRegion
+    const focusKey = changeRichBlockType(draft.data, region, Number(row.dataset.richBlockIndex), event.target.value)
+    state.focusAfterRender = { blockId: article.dataset.blockId, focusKey }
+    draft.dirty = true
+    render()
+  }
+})
+byId('block-list').addEventListener('mousedown', event => {
+  const format = event.target.closest('[data-editor-action="rich-format"]')
+  if (format) event.preventDefault()
+})
+byId('block-list').addEventListener('keyup', event => {
+  const editable = event.target.closest('[data-rich-inline]')
+  if (editable) {
+    rememberRichSelection(editable)
+    updateRichToolbar(editable)
+  }
+})
+byId('block-list').addEventListener('mouseup', event => {
+  const editable = event.target.closest('[data-rich-inline]')
+  if (editable) {
+    rememberRichSelection(editable)
+    updateRichToolbar(editable)
+  }
+})
+byId('block-list').addEventListener('keydown', event => {
+  const editable = event.target.closest('[data-rich-inline]')
+  if (editable && event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault()
+    const article = editable.closest('.block-editor')
+    const draft = captureBlockDraft(article, { force: true })
+    const focus = splitRichAtSelection(article, draft.data, editable)
+    if (focus) {
+      draft.dirty = true
+      state.focusAfterRender = { blockId: article.dataset.blockId, focusKey: focus }
+      render()
+    }
+    return
+  }
+  const toolbar = event.target.closest('.rich-block-controls')
+  if (toolbar && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+    const controls = [...toolbar.querySelectorAll('button:not(:disabled), select:not(:disabled)')]
+    const current = controls.indexOf(event.target)
+    if (current < 0) return
+    event.preventDefault()
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1
+      : (current + (event.key === 'ArrowRight' ? 1 : -1) + controls.length) % controls.length
+    controls[next]?.focus()
   }
 })
 byId('block-list').addEventListener('paste', event => {
   if (!event.target.closest('[data-rich-inline]')) return
   event.preventDefault()
-  const text = event.clipboardData?.getData('text/plain') ?? ''
+  const text = (event.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n')
   document.execCommand('insertText', false, text)
+  rememberRichSelection(event.target.closest('[data-rich-inline]'))
 })
 byId('dismiss-notice').addEventListener('click', clearNotice)
 for (const button of document.querySelectorAll('[data-close-dialog]')) {
@@ -1062,15 +1377,73 @@ globalThis.addEventListener('beforeunload', event => {
   event.preventDefault()
   event.returnValue = ''
 })
+document.addEventListener('selectionchange', () => {
+  const selection = globalThis.getSelection()
+  const node = selection?.anchorNode
+  const editable = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest?.('[data-rich-inline]')
+  if (editable) {
+    rememberRichSelection(editable)
+    updateRichToolbar(editable)
+  }
+})
 globalThis.addEventListener('keydown', event => {
-  if (!(event.ctrlKey || event.metaKey)) return
   const key = event.key.toLowerCase()
-  if (key === 's') {
+  const editable = event.target.closest?.('[data-rich-inline]')
+  const nativeEditing = event.target.closest?.('input, textarea, [contenteditable="true"]')
+  const insideDialog = Boolean(event.target.closest?.('dialog[open]'))
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(key) && !nativeEditing && !insideDialog) {
+    event.preventDefault()
+    const direction = key === 'y' || event.shiftKey ? 'redo' : 'undo'
+    if (direction === 'undo' ? state.document?.canUndo : state.document?.canRedo) performHistory(direction)
+    else showNotice(`There are no applied changes to ${direction}. Unapplied field and rich-text drafts use the browser’s native editing undo while the field is focused.`)
+    return
+  }
+  if (!(event.ctrlKey || event.metaKey)) return
+  if (editable && !event.altKey && ['b', 'i', 'k'].includes(key)) {
+    event.preventDefault()
+    if (key === 'k') openRichLinkDialog(editable)
+    else if (formatRichInline(editable, key === 'b' ? 'bold' : 'italic')) {
+      const article = editable.closest('.block-editor')
+      updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
+      updateRichToolbar(editable)
+    }
+    return
+  }
+  if (!event.altKey && key === 's') {
     event.preventDefault()
     saveDocument(event.shiftKey)
-  } else if (key === 'o') {
+    return
+  }
+  if (!event.altKey && key === 'o') {
     event.preventDefault()
     openDocument()
+    return
+  }
+  if (!event.altKey || insideDialog) return
+  const article = event.target.closest?.('.block-editor')
+  if (key === 'a' && state.document?.editable) {
+    event.preventDefault()
+    const screen = currentScreen()
+    const index = article ? screen.blocks.findIndex(block => block.id === article.dataset.blockId) + 1 : screen?.blocks.length
+    openAddBlockDialog({ screenId: screen?.id, index, anchorId: article?.dataset.blockId ?? null, position: article ? 'after' : 'append' })
+  } else if (key === 'd' && article) {
+    event.preventDefault()
+    duplicateBlock(article.dataset.blockId)
+  } else if (['arrowup', 'arrowdown'].includes(key) && article) {
+    event.preventDefault()
+    const blocks = [...byId('block-list').querySelectorAll('.block-editor')]
+    const current = blocks.indexOf(article)
+    const destination = blocks[Math.max(0, Math.min(blocks.length - 1, current + (key === 'arrowdown' ? 1 : -1)))]
+    destination?.focus({ preventScroll: true })
+    destination?.scrollIntoView({ block: 'nearest' })
+  } else if (['pageup', 'pagedown'].includes(key) && state.document) {
+    const screens = state.document.screens
+    const current = screens.findIndex(screen => screen.id === currentScreen()?.id)
+    const destination = screens[Math.max(0, Math.min(screens.length - 1, current + (key === 'pagedown' ? 1 : -1)))]
+    if (destination && destination.id !== currentScreen()?.id) {
+      event.preventDefault()
+      selectScreen(destination.id)
+    }
   }
 })
 

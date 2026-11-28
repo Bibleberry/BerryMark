@@ -50,6 +50,22 @@ export function projectEditorRichText(source) {
         blocks.push({ type: 'paragraph', inlines: inlineProjection(token.tokens) })
       } else if (token.type === 'heading' && [2, 3].includes(token.depth)) {
         blocks.push({ type: 'heading', level: token.depth, inlines: inlineProjection(token.tokens) })
+      } else if (token.type === 'blockquote') {
+        if (token.tokens.length !== 1 || token.tokens[0].type !== 'paragraph') {
+          throw new Error('Only single-paragraph block quotations are editable')
+        }
+        blocks.push({ type: 'blockquote', inlines: inlineProjection(token.tokens[0].tokens) })
+      } else if (token.type === 'list') {
+        if (token.loose || (token.ordered && token.start !== 1)) {
+          throw new Error('Loose, nested, or non-1-starting lists require source-preserving manual review')
+        }
+        const items = token.items.map(item => {
+          if (item.task || item.loose || item.tokens.length !== 1 || !['text', 'paragraph'].includes(item.tokens[0].type)) {
+            throw new Error('Task, loose, nested, and multi-block list items are not editable')
+          }
+          return { inlines: inlineProjection(item.tokens[0].tokens) }
+        })
+        blocks.push({ type: 'list', ordered: token.ordered, items })
       } else {
         throw new Error(`Unsupported rich-text block: ${token.type}`)
       }
@@ -103,17 +119,38 @@ function canonicalSegment(segment) {
   return result
 }
 
+function canonicalInlines(segments) {
+  if (!Array.isArray(segments)) throw new Error('Each rich-text block or list item must contain inline segments')
+  const inlines = []
+  for (const segment of segments) mergeSegment(inlines, canonicalSegment(segment))
+  return inlines
+}
+
 function canonicalBlocks(model) {
   assertModel(model)
   const blocks = model.blocks.map(block => {
-    if (!block || typeof block !== 'object' || Array.isArray(block) || !Array.isArray(block.inlines)) {
-      throw new Error('Each rich-text block must contain inline segments')
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      throw new Error('Each rich-text block must be an object')
     }
-    const inlines = []
-    for (const segment of block.inlines) mergeSegment(inlines, canonicalSegment(segment))
-    if (block.type === 'paragraph') return { type: 'paragraph', inlines }
-    if (block.type === 'heading' && [2, 3].includes(block.level)) return { type: 'heading', level: block.level, inlines }
-    throw new Error('Rich-text blocks must be paragraphs or level 2/3 headings')
+    if (block.type === 'list') {
+      if (typeof block.ordered !== 'boolean' || !Array.isArray(block.items) || block.items.length > 10000) {
+        throw new Error('Rich-text lists must have an ordered flag and a bounded items array')
+      }
+      const items = block.items.map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw new Error('Each rich-text list item must be an object')
+        }
+        return { inlines: canonicalInlines(item.inlines) }
+      })
+      return { type: 'list', ordered: block.ordered, items }
+    }
+    if (block.type === 'paragraph' || block.type === 'blockquote') {
+      return { type: block.type, inlines: canonicalInlines(block.inlines) }
+    }
+    if (block.type === 'heading' && [2, 3].includes(block.level)) {
+      return { type: 'heading', level: block.level, inlines: canonicalInlines(block.inlines) }
+    }
+    throw new Error('Rich-text blocks must be paragraphs, level 2/3 headings, block quotations, or lists')
   })
   return blocks.length ? blocks : [{ type: 'paragraph', inlines: [] }]
 }
@@ -160,8 +197,18 @@ export function editorRichTextMatches(projection, model) {
 export function serializeEditorRichText(model) {
   const expected = canonicalBlocks(model)
   const source = expected.map(block => {
+    if (block.type === 'list') {
+      return block.items.map((item, index) => {
+        const marker = block.ordered ? `${index + 1}.` : '-'
+        const indentation = ' '.repeat(marker.length + 1)
+        const text = serializeInlines(item.inlines).replace(/\n/g, `\n${indentation}`)
+        return `${marker} ${text}`
+      }).join('\n')
+    }
     const text = serializeInlines(block.inlines)
-    return block.type === 'heading' ? `${'#'.repeat(block.level)} ${text}` : text
+    if (block.type === 'heading') return `${'#'.repeat(block.level)} ${text}`
+    if (block.type === 'blockquote') return `> ${text.replace(/\n/g, '\n> ')}`
+    return text
   }).join('\n\n')
   const projection = projectEditorRichText(source)
   if (!matchesBlocks(projection, expected)) {

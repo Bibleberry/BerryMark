@@ -15,6 +15,7 @@ const OPERATIONS = new Set([
   'screen.move',
   'screen.remove',
   'block.add',
+  'block.duplicate',
   'block.update',
   'block.move',
   'block.remove',
@@ -341,6 +342,9 @@ export class StudioDocumentSessions {
         delete spec.id
         return document.addBlock(payload.screenId, spec, optionalIndex(payload.index))
       }
+      case 'block.duplicate':
+        requiredString(payload.id, 'Content Block ID', { allowEmpty: false })
+        return document.duplicateBlock(payload.id)
       case 'block.update':
         requiredString(payload.id, 'Content Block ID', { allowEmpty: false })
         document.updateBlock(payload.id, requiredObject(payload.changes, 'Content Block changes'))

@@ -104,6 +104,7 @@ export function renderBlocks(container, screen) {
       className: 'content-block',
       dataset: { blockType: block.type, blockId: block.id ?? '' }
     })
+    article.tabIndex = -1
     const heading = element('div', { className: 'block-heading' })
     heading.append(
       element('h2', { text: BLOCK_NAMES[block.type] ?? 'Unsupported Content Block' }),

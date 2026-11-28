@@ -23,21 +23,23 @@
         <button type="button" id="save-as-button" class="button button-quiet" disabled>Save As</button>
       </div>
       <div class="authoring-actions" role="group" aria-label="Authoring actions">
-        <button type="button" id="undo-button" class="button button-quiet" disabled>Undo</button>
-        <button type="button" id="redo-button" class="button button-quiet" disabled>Redo</button>
+        <button type="button" id="undo-button" class="button button-quiet" aria-describedby="history-status" aria-keyshortcuts="Control+Z Meta+Z" title="Undo the last applied document change (Ctrl/⌘ Z outside editing fields)" disabled>Undo applied</button>
+        <button type="button" id="redo-button" class="button button-quiet" aria-describedby="history-status" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" title="Redo the next applied document change (Ctrl/⌘ Shift Z or Ctrl Y outside editing fields)" disabled>Redo applied</button>
         <button type="button" id="preflight-button" class="button button-quiet" disabled>Compile preflight</button>
+        <span class="history-status" id="history-status" aria-live="polite">Undo/redo changes applied document state; field drafts use native editing undo.</span>
       </div>
       <div class="document-identity">
         <span class="document-name" id="document-name">No document open</span>
         <span class="unsaved-indicator" id="unsaved-indicator" hidden>Unsaved changes</span>
+        <span class="draft-indicator" id="draft-indicator" title="Local edits have not been applied to the working document and are not included in a manuscript save." hidden>Unapplied drafts</span>
       </div>
-      <div class="validation-summary" id="validation-summary" data-status="empty">
+      <div class="validation-summary" id="validation-summary" data-status="empty" role="status" aria-live="polite" aria-atomic="true">
         <span class="status-symbol" aria-hidden="true">—</span>
         <span id="validation-text">No document</span>
       </div>
     </header>
 
-    <div class="notice" id="notice" role="status" aria-live="polite" hidden>
+    <div class="notice" id="notice" role="status" aria-live="polite" aria-atomic="true" hidden>
       <span id="notice-text"></span>
       <button type="button" id="dismiss-notice" aria-label="Dismiss message">Dismiss</button>
     </div>
@@ -55,7 +57,7 @@
         <ol class="screen-list" id="screen-list"></ol>
         <div class="navigator-note">
           <span class="small-rule" aria-hidden="true"></span>
-          <p>Screens keep their semantic identity when renamed or moved.</p>
+          <p>Screens keep their semantic identity when renamed or moved. Use ↑/↓ on a screen name to move between screens.</p>
         </div>
       </aside>
 
@@ -81,12 +83,20 @@
               <p class="screen-position" id="screen-position"></p>
               <h1 id="screen-heading"></h1>
               <p class="screen-label" id="screen-label"></p>
+              <p class="keyboard-help">Ctrl/⌘ Alt ↑/↓ moves between blocks. Ctrl/⌘ Alt A inserts after the current block; Ctrl/⌘ Alt D duplicates its last applied content.</p>
             </div>
             <div class="workspace-actions">
-              <button type="button" class="button button-primary" id="add-block-button" data-focus-key="add-block-button">Add Content Block</button>
+              <button type="button" class="button button-primary" id="add-block-button" data-focus-key="add-block-button" aria-keyshortcuts="Control+Alt+A Meta+Alt+A" title="Append a Content Block; inside a block this shortcut inserts after it">Add Content Block</button>
               <button type="button" class="button button-secondary" id="edit-screen-button">Edit screen</button>
             </div>
           </header>
+          <nav class="block-jump" id="block-jump-navigation" aria-label="Content Block navigation">
+            <label for="block-jump">Jump to Content Block</label>
+            <select id="block-jump" disabled>
+              <option value="">No Content Blocks</option>
+            </select>
+            <p>Focus and reveal a block without changing or discarding unapplied drafts.</p>
+          </nav>
           <section class="preflight-panel" id="preflight-panel" hidden aria-labelledby="preflight-title">
             <div>
               <h2 id="preflight-title">Read-only compilation preflight</h2>
@@ -231,6 +241,7 @@
         <h2 id="block-dialog-title">Add a Content Block</h2>
       </div>
       <p>Studio creates a structurally safe incomplete block and generates its semantic ID. No Scripture, rights, approval, or publishing values are inferred.</p>
+      <p class="form-note" id="block-position-note"></p>
       <div class="field-group">
         <label for="block-type">Registered block type</label>
         <select id="block-type" required></select>
@@ -239,6 +250,26 @@
       <div class="dialog-actions">
         <button type="button" class="button button-quiet" data-close-dialog="block-dialog">Cancel</button>
         <button type="submit" class="button button-primary" id="block-dialog-submit" value="add">Add block</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="link-dialog" class="studio-dialog" aria-labelledby="link-dialog-title" aria-describedby="link-dialog-description">
+    <form method="dialog" id="link-form">
+      <div class="dialog-heading">
+        <p class="panel-kicker">Rich text</p>
+        <h2 id="link-dialog-title">Edit hyperlink</h2>
+      </div>
+      <p id="link-dialog-description">Use an absolute HTTP(S) address. The selected manuscript text remains unchanged until you apply this link and then Apply the Content Block.</p>
+      <div class="field-group">
+        <label for="link-url">Link URL</label>
+        <input id="link-url" type="url" required autocomplete="off" spellcheck="false" placeholder="https://example.com/resource">
+      </div>
+      <p class="form-note" id="link-selection-note"></p>
+      <div class="dialog-actions">
+        <button type="button" class="button button-quiet" id="remove-link-button" hidden>Remove link</button>
+        <button type="button" class="button button-quiet" data-close-dialog="link-dialog">Cancel</button>
+        <button type="submit" class="button button-primary" id="apply-link-button" value="apply">Apply link</button>
       </div>
     </form>
   </dialog>
