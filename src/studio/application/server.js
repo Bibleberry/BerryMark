@@ -10,6 +10,8 @@ const STATIC_FILES = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/api-client.js', ['api-client.js', 'text/javascript; charset=utf-8']],
   ['/block-view.js', ['block-view.js', 'text/javascript; charset=utf-8']],
+  ['/block-editor.js', ['block-editor.js', 'text/javascript; charset=utf-8']],
+  ['/block-operations.js', ['block-operations.js', 'text/javascript; charset=utf-8']],
   ['/files.js', ['files.js', 'text/javascript; charset=utf-8']],
   ['/review-state-file.js', ['review-state-file.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']]
@@ -103,12 +105,12 @@ export function createStudioServer({
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://studio.invalid')
-      if (!['/api/documents', '/api/health'].includes(url.pathname) && !STATIC_FILES.has(url.pathname) && !/^\/api\/documents\/[a-f0-9-]+(?:\/(?:operations|serialize))?$/.test(url.pathname)) {
+      if (!['/api/documents', '/api/health'].includes(url.pathname) && !STATIC_FILES.has(url.pathname) && !/^\/api\/documents\/[a-f0-9-]+(?:\/(?:operations|serialize|compile))?$/.test(url.pathname)) {
         throw new StudioRequestError('BM_STUDIO_NOT_FOUND', 'Not found', 404)
       }
       authorize(request, server)
       if (url.pathname === '/api/health' && request.method === 'GET') {
-        sendJson(response, 200, { application: 'BerryMark Studio', build: '02', ok: true })
+        sendJson(response, 200, { application: 'BerryMark Studio', build: '03', ok: true })
         return
       }
       if (url.pathname === '/api/documents' && request.method === 'POST') {
@@ -119,7 +121,7 @@ export function createStudioServer({
         sendJson(response, 201, snapshot)
         return
       }
-      const match = url.pathname.match(/^\/api\/documents\/([a-f0-9-]+)(?:\/(operations|serialize))?$/)
+      const match = url.pathname.match(/^\/api\/documents\/([a-f0-9-]+)(?:\/(operations|serialize|compile))?$/)
       if (match) {
         const [, id, action] = match
         if (!action && request.method === 'GET') {
@@ -134,6 +136,11 @@ export function createStudioServer({
         if (action === 'serialize' && request.method === 'POST') {
           const body = await readJson(request)
           sendJson(response, 200, sessions.serialize(id, body.revision))
+          return
+        }
+        if (action === 'compile' && request.method === 'POST') {
+          const body = await readJson(request)
+          sendJson(response, 200, sessions.compile(id, body.revision))
           return
         }
         throw new StudioRequestError('BM_STUDIO_METHOD', 'Method not allowed', 405)

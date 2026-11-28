@@ -558,6 +558,32 @@ export class BerryMarkStudioDocument {
     })
   }
 
+  repairRichHeader(blockId, reference = null) {
+    return this.#transaction(() => {
+      const block = this.#block(blockId)
+      const node = reference ? this.#section(block, reference) : block
+      if (!['CB8', 'LEFT', 'RIGHT'].includes(node.kind)) {
+        throw new BerryMarkEditError('BM_STUDIO_TARGET_TYPE', `${node.kind} does not have a rich-text header`)
+      }
+      const header = this.#richHeader(node)
+      if (!header.valid) throw new BerryMarkEditError('BM_STUDIO_HEADER_REPAIR', 'A nonempty Title is required before the header separator can be repaired')
+      if (header.separator) return
+      this.#insert(this.#index.lines[header.title.line].end, this.eol)
+    })
+  }
+
+  restoreCheckpoint(source, reviewState) {
+    if (typeof source !== 'string') throw new BerryMarkEditError('BM_STUDIO_HISTORY_INVALID', 'A history checkpoint must contain exact source')
+    const restored = new BerryMarkStudioDocument(source, { filename: this.#filename, reviewState })
+    if (!restored.editable) throw new BerryMarkEditError('BM_STUDIO_HISTORY_INVALID', 'The requested history checkpoint is not safely editable')
+    this.#source = restored.#source
+    this.#index = restored.#index
+    this.#validation = restored.#validation
+    this.#reviewDiagnostics = restored.#reviewDiagnostics
+    this.#dirty = true
+    return this
+  }
+
   setMetadata(path, value) {
     const parts = pathParts(path)
     assertMetadataPath(parts)
