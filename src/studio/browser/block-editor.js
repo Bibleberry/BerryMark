@@ -1,6 +1,7 @@
 import { BLOCK_NAMES, BLOCK_TYPES, FIELD_SCHEMAS, normalizedFields } from './block-operations.js'
 
 const clone = value => structuredClone(value)
+const capturedFieldValues = new WeakMap()
 const emptyRich = () => [{ type: 'paragraph', inlines: [] }]
 
 function element(tag, { className, text, dataset, attributes } = {}) {
@@ -45,8 +46,9 @@ function field(label, path, value, {
   })
   caption.append(note)
   labelNode.append(caption)
+  let presence
   if (optional) {
-    const presence = element('select', {
+    presence = element('select', {
       className: 'field-presence',
       dataset: { pathState: path },
       attributes: { 'aria-label': `${label} value state` }
@@ -75,6 +77,7 @@ function field(label, path, value, {
   }
   control.disabled = disabled || (optional && (value === null || value === undefined))
   control.setAttribute('aria-label', label)
+  capturedFieldValues.set(control, { value: control.value, presence: presence?.value })
   labelNode.append(control)
   wrapper.append(labelNode)
   if (description) wrapper.append(element('p', { className: 'field-state', text: description }))
@@ -124,17 +127,22 @@ function appendSegment(parent, segment) {
     container.append(code)
     container = code
   }
-  if (segment.link) {
-    const link = document.createElement('a')
-    link.href = segment.link
-    container.append(link)
-    container = link
-  }
   const lines = String(segment.text ?? '').split('\n')
   lines.forEach((line, index) => {
     if (index) container.append(document.createElement('br'))
     container.append(document.createTextNode(line))
   })
+}
+
+function appendInlines(parent, inlines) {
+  let link
+  for (const segment of inlines) {
+    if (segment.link !== link?.getAttribute('href')) {
+      link = segment.link ? element('a', { attributes: { href: segment.link } }) : undefined
+      if (link) parent.append(link)
+    }
+    appendSegment(link ?? parent, segment)
+  }
 }
 
 function richRegion(block, data, region, label, disabled) {
@@ -185,7 +193,7 @@ function richRegion(block, data, region, label, disabled) {
         spellcheck: 'true'
       }
     })
-    for (const segment of richBlock.inlines) appendSegment(inline, segment)
+    appendInlines(inline, richBlock.inlines)
     row.append(controls, inline)
     wrapper.append(row)
   })
@@ -332,13 +340,6 @@ export function createEditorData(block, richText = {}) {
   return data
 }
 
-function readValue(control) {
-  if (control.dataset.valueType === 'boolean') {
-    return control.value === '' ? null : control.value === 'true'
-  }
-  return control.value
-}
-
 function ownerForControl(data, control) {
   const nested = control.closest('[data-nested-key]')
   if (nested) {
@@ -389,17 +390,24 @@ function readRichRegion(region) {
   return blocks
 }
 
-export function captureEditorData(article, data) {
-  for (const control of article.querySelectorAll('[data-path-state]')) {
-    const owner = ownerForControl(data, control)
-    if (owner) setPath(owner, control.dataset.pathState, control.value === 'missing' ? null : (owner[control.dataset.pathState] ?? ''))
-  }
+export function captureEditorData(article, data, baseline = data) {
   for (const control of article.querySelectorAll('[data-path]')) {
     const owner = ownerForControl(data, control)
     if (!owner) continue
-    const presence = control.closest('label').querySelector('[data-path-state]')
-    if (presence?.value === 'missing') continue
-    setPath(owner, control.dataset.path, readValue(control))
+    const presence = control.closest('label').querySelector('[data-path-state]')?.value
+    const { value } = control
+    const previous = capturedFieldValues.get(control)
+    if (previous?.value === value && previous.presence === presence) continue
+    capturedFieldValues.set(control, { value, presence })
+
+    const path = control.dataset.path
+    const priorOwner = ownerForControl(baseline, control)
+    const original = path.split('.').reduce((entry, key) => entry?.[key], priorOwner)
+    // Keep parser values for untouched controls, which can display missing or
+    // unrecognized values as blank. A Boolean select uses the parser's strings.
+    const missing = presence === 'missing' ||
+      (value === '' && (control.dataset.valueType === 'boolean' || (!presence && original === null)))
+    setPath(owner, path, missing ? null : value)
   }
   for (const region of article.querySelectorAll('[data-rich-region]')) {
     if (data.rich?.[region.dataset.richRegion]) data.rich[region.dataset.richRegion] = readRichRegion(region)
@@ -503,6 +511,44 @@ function assignNestedFocusKeys(article) {
   }
 }
 
+function renderConflictChoices(article, draft, disabled) {
+  function displayValue(value) {
+    if (value === undefined || value === null) return 'Missing'
+    if (value === '') return 'Empty'
+    return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  }
+
+  draft.rebaseConflicts.forEach((conflict, index) => {
+    const group = element('fieldset', {
+      className: 'draft-conflict',
+      dataset: index === 0 ? { focusKey: `block:${draft.data.id}:conflict` } : {},
+      attributes: { tabindex: '-1' }
+    })
+    group.append(element('legend', { text: conflict.label }))
+    for (const [resolution, label, value] of [
+      ['draft', 'Draft value', conflict.draft],
+      ['current', 'Current value', conflict.current]
+    ]) {
+      group.append(
+        element('p', { text: label }),
+        element('pre', { text: displayValue(value) })
+      )
+      if (resolution === 'draft' && !conflict.canKeepDraft) continue
+      group.append(button(resolution === 'draft' ? 'Keep draft value' : 'Use current value', 'resolve-draft-conflict', {
+        dataset: { conflictKey: conflict.key, resolution },
+        disabled
+      }))
+    }
+    if (!conflict.canKeepDraft) {
+      group.append(element('p', {
+        className: 'form-note',
+        text: 'The current block no longer supports applying this draft value in place. Copy it before choosing the current value if you need it.'
+      }))
+    }
+    article.append(group)
+  })
+}
+
 export function renderBlockEditors(container, screen, {
   document: studioDocument,
   drafts = new Map(),
@@ -552,23 +598,26 @@ export function renderBlockEditors(container, screen, {
       article.append(mover)
     }
 
-    article.append(editorBody(block, data, disabled))
+    article.append(editorBody(block, data, disabled || Boolean(draft?.rebaseConflicts?.length)))
     const applyRow = element('div', { className: 'block-apply-row' })
     const apply = button('Apply block changes', 'apply-block', {
       className: 'button button-secondary',
       dataset: { focusKey: `block:${block.id}:apply` },
-      disabled
+      disabled: disabled || Boolean(draft?.conflict)
     })
     applyRow.append(apply)
     const reset = button('Reset unapplied edits', 'reset-draft', { disabled })
     reset.hidden = !draft?.dirty
     applyRow.append(reset)
     if (draft?.conflict) {
-      applyRow.append(button('Rebase draft to current block', 'rebase-draft', { disabled }))
+      if (!draft.rebaseConflicts?.length) {
+        applyRow.append(button('Rebase draft to current block', 'rebase-draft', { disabled }))
+      }
       article.dataset.conflict = 'true'
     }
     if (draft?.dirty) article.dataset.draft = 'true'
     article.append(applyRow)
+    if (draft?.rebaseConflicts?.length) renderConflictChoices(article, draft, disabled)
     article.append(element('p', {
       className: 'form-note block-draft-note',
       text: draft?.dirty

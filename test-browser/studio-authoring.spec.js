@@ -268,3 +268,122 @@ test('diagnostic links focus their target and block remove/cross-screen move pre
   await page.locator(`[data-block-id="${id}"] [data-editor-action="block-remove"]`).click()
   await expect(page.locator(`[data-block-id="${id}"]`)).toHaveCount(0)
 })
+
+test('rebasing after Undo applies only the locally edited statement field', async ({ page }) => {
+  await openFixture(page)
+  const statement = page.locator('[data-block-id="compiler-statement"]')
+  await fillPath(statement, 'fields.Label', 'Label to undo')
+  await applyBlock(page, statement)
+  await fillPath(statement, 'fields.Text', 'Text-only draft')
+  await page.locator('#undo-button').click()
+  await applyBlock(page, statement, 409)
+  await statement.getByRole('button', { name: 'Rebase draft to current block' }).click()
+  await expect(statement.locator('[data-path="fields.Label"]')).toHaveValue('BM-TEST statement')
+  await expect(statement.locator('[data-path="fields.Text"]')).toHaveValue('Text-only draft')
+  await applyBlock(page, statement)
+  await expect(statement.locator('[data-path="fields.Label"]')).toHaveValue('BM-TEST statement')
+})
+
+test('nested rebase uses stable IDs and requires a decision on an overlapping field', async ({ page }) => {
+  await openFixture(page)
+  const cards = page.locator('[data-block-id="compiler-cards"]')
+  const card = cards.locator('[data-nested-key="compiler-card-full"]')
+  const title = card.locator('[data-path="fields.Title"]')
+  const original = await title.inputValue()
+  await title.fill('Applied title to undo')
+  await applyBlock(page, cards)
+  await title.fill('My draft title')
+  await card.locator('[data-path="fields.Body"]').fill('My draft body')
+  await page.locator('#undo-button').click()
+  await applyBlock(page, cards, 409)
+  await cards.getByRole('button', { name: 'Rebase draft to current block' }).click()
+  const conflict = cards.getByRole('group', { name: 'cards · compiler-card-full · Title' })
+  await expect(conflict).toContainText(original)
+  await expect(conflict).toContainText('My draft title')
+  await expect(cards.getByRole('button', { name: 'Apply block changes' })).toBeDisabled()
+  await conflict.getByRole('button', { name: 'Use current value' }).click()
+  await expect(title).toHaveValue(original)
+  await expect(card.locator('[data-path="fields.Body"]')).toHaveValue('My draft body')
+  await applyBlock(page, cards)
+  await expect(title).toHaveValue(original)
+})
+
+test('rejects an unrepresentable graphical paragraph and preserves its draft', async ({ page }) => {
+  await openFixture(page)
+  const comparison = page.locator('[data-block-id="compiler-comparison"]')
+  const left = comparison.locator('[data-section="left"]')
+  const title = left.locator('[data-path="title"]')
+  const originalTitle = await title.inputValue()
+  const inline = left.locator('[data-rich-inline]')
+  await title.fill('Title in a rejected group')
+  await inline.fill('    Indented paragraph')
+  const rejected = page.waitForResponse(response => response.url().endsWith('/operations') && response.request().method() === 'POST')
+  await comparison.getByRole('button', { name: 'Apply block changes' }).click()
+  const result = await rejected
+  expect(result.status()).toBe(422)
+  expect((await result.json()).error.code).toBe('BM_STUDIO_RICH_TEXT_INVALID')
+  await expect(comparison).toHaveAttribute('data-draft', 'true')
+  await expect(inline).toHaveJSProperty('textContent', '    Indented paragraph')
+  await expect(title).toHaveValue('Title in a rejected group')
+  await comparison.getByRole('button', { name: 'Reset unapplied edits' }).click()
+  await expect(title).toHaveValue(originalTitle)
+  await expect(inline).toHaveText('Left body with strong formatting.')
+})
+
+test('a graphical link wraps ordinary, bold, italic and whitespace in one span after Apply', async ({ page }) => {
+  await createDocument(page)
+  const block = await addBlock(page, 'CB1')
+  const inline = block.locator('[data-rich-inline]')
+  await inline.fill('Ordinary bold and italic words')
+  const select = (start, end) => inline.evaluate((node, [start, end]) => {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    let offset = 0
+    let foundStart = false
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const next = offset + text.length
+      if (!foundStart && start < next) {
+        range.setStart(text, start - offset)
+        foundStart = true
+      }
+      if (foundStart && end <= next) {
+        range.setEnd(text, end - offset)
+        break
+      }
+      offset = next
+    }
+    globalThis.getSelection().removeAllRanges()
+    globalThis.getSelection().addRange(range)
+  }, [start, end])
+  await select(9, 13)
+  await block.getByRole('button', { name: 'Bold in Teaching rich text block 1' }).click()
+  await select(18, 24)
+  await block.getByRole('button', { name: 'Italic in Teaching rich text block 1' }).click()
+  await select(0, 24)
+  page.once('dialog', dialog => dialog.accept('https://example.com/authoring'))
+  await block.getByRole('button', { name: 'Link in Teaching rich text block 1' }).click()
+  await applyBlock(page, block)
+  const hyperlink = inline.locator('a')
+  await expect(hyperlink).toHaveCount(1)
+  await expect(hyperlink).toHaveText('Ordinary bold and italic')
+  await expect(hyperlink.locator('strong')).toHaveText('bold')
+  await expect(hyperlink.locator('em')).toHaveText('italic')
+  await expect(inline).toHaveText('Ordinary bold and italic words')
+})
+
+test('rebase does not treat an untouched Boolean select as an authored edit', async ({ page }) => {
+  await openFixture(page)
+  const scripture = page.locator('[data-block-id="compiler-scripture"]')
+  const rights = scripture.locator('[data-path="fields.Usage Rights Confirmed"]')
+  await rights.selectOption('true')
+  await applyBlock(page, scripture)
+  await fillPath(scripture, 'fields.Reference', 'John 1:1')
+  await page.locator('#undo-button').click()
+  await applyBlock(page, scripture, 409)
+  await scripture.getByRole('button', { name: 'Rebase draft to current block' }).click()
+  await expect(rights).toHaveValue('false')
+  await expect(scripture.locator('.draft-conflict')).toHaveCount(0)
+  await applyBlock(page, scripture)
+  await expect(rights).toHaveValue('false')
+  await expect(scripture.locator('[data-path="fields.Reference"]')).toHaveValue('John 1:1')
+})

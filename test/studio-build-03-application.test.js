@@ -259,3 +259,57 @@ test('rich-header repair inserts only required separators and is an exact no-op 
     assert.equal(noOp.body.revision, document.revision)
   })
 })
+
+test('unrepresentable rich edits leave the revision, review state, source and history unchanged', async () => {
+  await harness(async ({ request }) => {
+    const opened = await openDocument(request)
+    const path = `/api/documents/${opened.id}/operations`
+    const before = await serialize(request, opened)
+    const id = 'compiler-comparison'
+    const expectedTargetDigest = opened.targets[id]
+    const richEdit = {
+      operation: 'richText.update',
+      payload: { id, section: 'left', expectedTargetDigest,
+        model: { blocks: [{ type: 'paragraph', inlines: [{ text: '    Indented prose' }] }] } }
+    }
+    const precedingEdit = {
+      operation: 'block.update',
+      payload: { id, expectedTargetDigest, changes: { left: { title: 'Must roll back' } } }
+    }
+    for (const edit of [richEdit, { operations: [precedingEdit, richEdit] }]) {
+      const rejected = await request(path, { method: 'POST', body: { revision: opened.revision, ...edit } })
+      assert.equal(rejected.status, 422)
+      assert.equal(rejected.body.error.code, 'BM_STUDIO_RICH_TEXT_INVALID')
+      assert.deepEqual(await serialize(request, opened), before)
+      const fetched = await request(`/api/documents/${opened.id}`)
+      assert.equal(fetched.status, 200)
+      assert.equal(fetched.body.canUndo, false)
+      assert.equal(fetched.body.canRedo, false)
+    }
+  })
+})
+
+test('a standalone rich update rolls back if the manuscript would reinterpret the body as a title', async () => {
+  await harness(async ({ request }) => {
+    const source = fixture.replace('Title: BM-TEST optional study\n', '')
+    const opened = await openDocument(request, source)
+    const before = await serialize(request, opened)
+    const id = 'compiler-study'
+    assert.equal(opened.richText[`${id}:body`].editable, true)
+    const rejected = await operation(request, opened, 'richText.update', {
+      id, expectedTargetDigest: opened.targets[id],
+      model: {
+        blocks: [
+          { type: 'paragraph', inlines: [{ text: 'Title: This is intended as body text' }] },
+          { type: 'paragraph', inlines: [{ text: 'Second body paragraph' }] }
+        ]
+      }
+    })
+    assert.equal(rejected.status, 422)
+    assert.equal(rejected.body.error.code, 'BM_STUDIO_RICH_TEXT_INVALID')
+    assert.match(rejected.body.error.message, /cannot be represented in the manuscript/)
+    assert.deepEqual(await serialize(request, opened), before)
+    const fetched = await request(`/api/documents/${opened.id}`)
+    assert.equal(fetched.body.canUndo, false)
+  })
+})
