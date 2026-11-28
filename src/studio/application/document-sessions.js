@@ -5,7 +5,7 @@ import {
   createBerryMarkDocument,
   openBerryMarkDocument
 } from '../document-engine.js'
-import { projectEditorRichText, serializeEditorRichText } from '../rich-text.js'
+import { editorRichTextMatches, projectEditorRichText, serializeEditorRichText } from '../rich-text.js'
 
 const OPERATIONS = new Set([
   'metadata.set',
@@ -122,6 +122,13 @@ function snapshot(session) {
   }
 }
 
+function richRegionSource(block, section) {
+  if (block?.type === 'CB1') return block.text
+  if (block?.type === 'CB8') return block.body
+  if (block?.type === 'CB4') return block[section]?.body
+  return null
+}
+
 export class StudioDocumentSessions {
   #sessions = new Map()
 
@@ -232,9 +239,13 @@ export class StudioDocumentSessions {
       return { ...snapshot(session), results }
     }
 
-    const result = this.#runOperation(session.document, request)
-    if (session.document.serialize() !== beforeSource) {
+    // Rich edits verify the manuscript projection after the engine writes it.
+    // Give a standalone rich update the same rollback boundary as a group.
+    const working = request?.operation === 'richText.update' ? session.document.fork() : session.document
+    const result = this.#runOperation(working, request)
+    if (working.serialize() !== beforeSource) {
       this.#record(session, before)
+      session.document = working
       session.revision += 1
     }
     return { ...snapshot(session), result: result ?? null }
@@ -388,20 +399,24 @@ export class StudioDocumentSessions {
     if (!['body', 'left', 'right'].includes(section)) throw new StudioRequestError('BM_STUDIO_REQUEST_VALUE', 'Unknown rich-text region')
     const block = document.getBlock(payload.id)
     if (!block) throw new StudioRequestError('BM_STUDIO_TARGET_NOT_FOUND', 'The rich-text Content Block no longer exists', 409)
-    const currentSource = block.type === 'CB1' ? block.text : block.type === 'CB8' ? block.body : block.type === 'CB4' ? block[section]?.body : null
+    const currentSource = richRegionSource(block, section)
     if (typeof currentSource !== 'string') throw new StudioRequestError('BM_STUDIO_RICH_REGION_UNSUPPORTED', 'This Content Block does not contain the requested rich-text region', 422)
     const projection = projectEditorRichText(currentSource)
     if (!projection.editable) throw new StudioRequestError('BM_STUDIO_RICH_REGION_UNSUPPORTED', 'This region contains comments or unsupported formatting and remains read-only', 409)
     const model = requiredObject(payload.model, 'Rich-text model')
-    if (JSON.stringify(projection.blocks) === JSON.stringify(model.blocks)) return null
     let source
     try {
+      if (editorRichTextMatches(projection, model)) return null
       source = serializeEditorRichText(model)
     } catch (error) {
       throw new StudioRequestError('BM_STUDIO_RICH_TEXT_INVALID', error.message, 422)
     }
     if (block.type === 'CB4') document.updateNested(block.id, section.toUpperCase(), { body: source })
     else document.updateBlock(block.id, { body: source })
+    const stored = projectEditorRichText(richRegionSource(document.getBlock(block.id), section))
+    if (!editorRichTextMatches(stored, model)) {
+      throw new StudioRequestError('BM_STUDIO_RICH_TEXT_INVALID', 'This rich-text edit cannot be represented in the manuscript without changing its text, formatting, or structure. Revise the draft and try again.', 422)
+    }
     return null
   }
 }

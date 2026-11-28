@@ -411,3 +411,13 @@ input:hover, textarea:hover, select:hover { background: var(--honeydew-50); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
 }
+
+.draft-conflict {
+  min-width: 0;
+  margin: 0.75rem 0;
+}
+
+.draft-conflict pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

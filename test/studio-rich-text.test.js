@@ -16,13 +16,16 @@ test('supported rich text projects to a bounded graphical model and round-trips 
   assert.deepEqual(projectEditorRichText(serialized), projected)
 })
 
-test('serialization escapes reserved prose and normalizes only the submitted rich model', () => {
+test('serialization escapes reserved prose while preserving text and formatting', () => {
   const model = {
     blocks: [
       paragraph('# not a heading\n1. not an ordered list\n2) also not a list\n*literal* [literal] <tag> ~~literal~~'),
-      { type: 'heading', level: 3, inlines: [{ text: 'Safe ', bold: true }, { text: 'a`b', code: true }] }
+      { type: 'heading', level: 3, inlines: [{ text: 'Safe', bold: true }, { text: ' ' }, { text: 'a`b', code: true }] }
     ]
   }
+  assert.throws(() => serializeEditorRichText({
+    blocks: [{ type: 'paragraph', inlines: [{ text: 'Bold ', bold: true }] }]
+  }), /round-trip/)
   const source = serializeEditorRichText(model)
   assert.ok(source.includes('\\# not a heading'))
   assert.ok(source.includes('1\\. not an ordered list'))
@@ -62,10 +65,12 @@ test('approved block quotations and flat lists project, edit, and round-trip wit
   assert.equal(projected.blocks[1].ordered, false)
   assert.equal(projected.blocks[2].ordered, true)
   assert.equal(projected.blocks[1].items.length, 2)
-  projected.blocks[1].items[1].inlines[1].link = 'https://example.com/study'
+  for (const segment of projected.blocks[1].items[1].inlines.slice(0, 2)) {
+    segment.link = 'https://example.com/study'
+  }
   const serialized = serializeEditorRichText(projected)
   assert.ok(serialized.includes('> A **faithful** quotation'))
-  assert.ok(serialized.includes('- Second [*emphasized*](https://example.com/study) item'))
+  assert.ok(serialized.includes('- [Second *emphasized*](https://example.com/study) item'))
   assert.ok(serialized.includes('2. Respond with `code`'))
   assert.deepEqual(projectEditorRichText(serialized), projected)
 })
@@ -117,4 +122,18 @@ test('empty rich text has one safe graphical paragraph and serializes to an empt
   const projected = projectEditorRichText('')
   assert.deepEqual(projected, { editable: true, blocks: [{ type: 'paragraph', inlines: [] }] })
   assert.equal(serializeEditorRichText(projected), '')
+})
+
+test('existing mixed-format hyperlinks round-trip with one link including whitespace', () => {
+  const source = 'Prefix [ordinary **bold** and *italic*](https://example.com/path) suffix'
+  const editable = projectEditorRichText(source)
+  assert.equal(editable.editable, true)
+  assert.equal(serializeEditorRichText(editable), source)
+  assert.deepEqual(projectEditorRichText(serializeEditorRichText(editable)), editable)
+})
+
+test('graphical paragraphs reject unrepresentable text instead of producing unsupported Markdown or dropping characters', () => {
+  for (const text of ['    Indented paragraph', '\tTabbed paragraph', 'Before\n\n\nAfter', 'Before\n  indented continuation']) {
+    assert.throws(() => serializeEditorRichText({ blocks: [paragraph(text)] }), /round-trip|represent/)
+  }
 })

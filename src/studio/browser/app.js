@@ -17,7 +17,14 @@ import {
   splitRichAtSelection,
   updateRichToolbar
 } from './block-editor.js'
-import { BLOCK_NAMES, BLOCK_TYPES, buildBlockOperations, creationSpec } from './block-operations.js'
+import {
+  BLOCK_NAMES,
+  BLOCK_TYPES,
+  buildBlockOperations,
+  creationSpec,
+  reconcileBlockDraft,
+  sameEditorValue
+} from './block-operations.js'
 import { fileAccess, isPickerCancellation, meaningfulFileError } from './files.js'
 import { recoverReviewCompanion, saveReviewBoundDocument } from './review-state-file.js'
 
@@ -226,8 +233,9 @@ function captureBlockDraft(article, { force = false } = {}) {
       conflict: false
     }
   }
-  captureEditorData(article, draft.data)
-  draft.dirty = force || JSON.stringify(draft.data) !== JSON.stringify(draft.baseline)
+  if (draft.rebaseConflicts?.length) return draft
+  captureEditorData(article, draft.data, draft.baseline)
+  draft.dirty = force || draft.conflict || !sameEditorValue(draft.data, draft.baseline)
   if (draft.dirty) state.blockDrafts.set(id, draft)
   else state.blockDrafts.delete(id)
   return draft.dirty ? draft : null
@@ -946,11 +954,10 @@ async function applyBlock(article) {
     showNotice('No Content Block changes to apply.')
     return
   }
-  const located = findBlock(id)
-  if (!located) return
+  if (draft.conflict) return
   let operations
   try {
-    operations = buildBlockOperations(located.block, draft.data, draft.baseDigest)
+    operations = buildBlockOperations(draft.baseline, draft.data, draft.baseDigest)
   } catch (error) {
     showNotice(error.message, 'error')
     return
@@ -1044,18 +1051,40 @@ async function removeBlock(id) {
   })
 }
 
-function rebaseBlockDraft(id) {
+function rebaseBlockDraft(id, decision) {
   const draft = state.blockDrafts.get(id)
   const located = findBlock(id)
-  if (!draft || !located) return
-  draft.baseDigest = state.document.targets[id]
+  if (!draft?.conflict || !located) return
+  const digest = state.document.targets[id]
+  const resolutions = draft.rebaseDigest === digest ? draft.rebaseResolutions : new Map()
+  if (decision && draft.rebaseDigest === digest) resolutions.set(decision.key, decision.value)
+
+  const current = createEditorData(located.block, state.document.richText)
+  const { data, conflicts } = reconcileBlockDraft(draft.baseline, draft.data, current, resolutions)
+  if (conflicts.length) {
+    draft.rebaseDigest = digest
+    draft.rebaseResolutions = resolutions
+    draft.rebaseConflicts = conflicts
+    state.focusAfterRender = `block:${id}:conflict`
+    render()
+    showNotice('Choose how to resolve each overlapping change before applying the draft.', 'error')
+    return
+  }
+
+  draft.data = data
+  draft.baseline = current
+  draft.baseDigest = digest
   draft.baseRevision = state.document.revision
-  draft.baseline = createEditorData(located.block, state.document.richText)
   draft.conflict = false
-  draft.dirty = true
+  draft.rebaseConflicts = []
+  draft.rebaseResolutions = new Map()
+  draft.dirty = !sameEditorValue(data, current)
+  if (!draft.dirty) state.blockDrafts.delete(id)
   state.focusAfterRender = `block:${id}:apply`
   render()
-  showNotice('The preserved draft now targets the current block revision. Review both values before applying it.')
+  showNotice(draft.dirty
+    ? 'Draft rebased. Untouched fields now show their current values. Review and apply the remaining edits.'
+    : 'Draft reconciled. There are no remaining edits to apply.')
 }
 
 async function performHistory(direction) {
@@ -1221,6 +1250,9 @@ byId('block-list').addEventListener('click', async event => {
     return
   }
   if (action === 'rebase-draft') return rebaseBlockDraft(id)
+  if (action === 'resolve-draft-conflict') {
+    return rebaseBlockDraft(id, { key: control.dataset.conflictKey, value: control.dataset.resolution })
+  }
   if (action === 'rich-format') {
     try {
       if (control.dataset.format === 'link') {

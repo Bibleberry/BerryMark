@@ -98,69 +98,122 @@ function escapeCode(value) {
   return `${fence}${padding}${value}${padding}${fence}`
 }
 
-function serializeInline(segment) {
+function canonicalSegment(segment) {
   if (!segment || typeof segment !== 'object' || Array.isArray(segment) || typeof segment.text !== 'string') {
     throw new Error('Each rich-text segment must contain text')
   }
+  const result = { text: segment.text }
   for (const key of ['bold', 'italic', 'code']) {
     if (segment[key] !== undefined && typeof segment[key] !== 'boolean') throw new Error(`Rich-text ${key} must be Boolean`)
+    if (segment[key]) result[key] = true
   }
-  if (segment.code && (segment.bold || segment.italic || segment.link)) throw new Error('Inline code cannot be combined with other marks in the minimal editor')
-  let href
   if (segment.link !== undefined) {
     if (typeof segment.link !== 'string') throw new Error('A rich-text link must be a string')
     const url = new URL(segment.link)
     if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only absolute HTTP(S) links are supported')
-    href = url.href.replace(/[()\s]/g, character => encodeURIComponent(character))
+    result.link = url.href
   }
-  let prefix = ''
-  let suffix = ''
-  let value = segment.text
-  if (!segment.code && (segment.bold || segment.italic || href)) {
-    const leading = value.match(/^\s+/)?.[0] ?? ''
-    const remaining = value.slice(leading.length)
-    const trailing = remaining.match(/\s+$/)?.[0] ?? ''
-    const core = remaining.slice(0, remaining.length - trailing.length)
-    if (core) {
-      prefix = escapeText(leading)
-      suffix = escapeText(trailing)
-      value = core
-    } else {
-      segment = { text: value }
-    }
+  if (result.code && (result.bold || result.italic || result.link)) {
+    throw new Error('Inline code cannot be combined with other marks in the minimal editor')
   }
-  let text = segment.code ? escapeCode(value) : escapeText(value)
-  if (segment.bold) text = `**${text}**`
-  if (segment.italic) text = `*${text}*`
-  if (segment.link !== undefined && (prefix || suffix || value.trim())) text = `[${text}](${href})`
-  return prefix + text + suffix
+  return result
 }
 
-function serializeInlines(inlines) {
-  if (!Array.isArray(inlines)) throw new Error('Each rich-text block or list item must contain inline segments')
-  return inlines.map(serializeInline).join('')
+function canonicalInlines(segments) {
+  if (!Array.isArray(segments)) throw new Error('Each rich-text block or list item must contain inline segments')
+  const inlines = []
+  for (const segment of segments) mergeSegment(inlines, canonicalSegment(segment))
+  return inlines
 }
 
-export function serializeEditorRichText(model) {
+function canonicalBlocks(model) {
   assertModel(model)
-  const output = []
-  for (const block of model.blocks) {
+  const blocks = model.blocks.map(block => {
     if (!block || typeof block !== 'object' || Array.isArray(block)) {
       throw new Error('Each rich-text block must be an object')
     }
-    if (block.type === 'paragraph') output.push(serializeInlines(block.inlines))
-    else if (block.type === 'blockquote') output.push(`> ${serializeInlines(block.inlines).replace(/\n/g, '\n> ')}`)
-    else if (block.type === 'heading' && [2, 3].includes(block.level)) output.push(`${'#'.repeat(block.level)} ${serializeInlines(block.inlines)}`)
-    else if (block.type === 'list') {
+    if (block.type === 'list') {
       if (typeof block.ordered !== 'boolean' || !Array.isArray(block.items) || block.items.length > 10000) {
         throw new Error('Rich-text lists must have an ordered flag and a bounded items array')
       }
-      output.push(block.items.map((item, index) => {
-        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Each rich-text list item must be an object')
-        const marker = block.ordered ? `${index + 1}.` : '-'
-        return `${marker} ${serializeInlines(item.inlines).replace(/\n/g, '\n  ')}`
-      }).join('\n'))
-    } else throw new Error('Rich-text blocks must be paragraphs, level 2/3 headings, block quotations, or lists')
+      const items = block.items.map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw new Error('Each rich-text list item must be an object')
+        }
+        return { inlines: canonicalInlines(item.inlines) }
+      })
+      return { type: 'list', ordered: block.ordered, items }
+    }
+    if (block.type === 'paragraph' || block.type === 'blockquote') {
+      return { type: block.type, inlines: canonicalInlines(block.inlines) }
+    }
+    if (block.type === 'heading' && [2, 3].includes(block.level)) {
+      return { type: 'heading', level: block.level, inlines: canonicalInlines(block.inlines) }
+    }
+    throw new Error('Rich-text blocks must be paragraphs, level 2/3 headings, block quotations, or lists')
+  })
+  return blocks.length ? blocks : [{ type: 'paragraph', inlines: [] }]
+}
+
+function serializeInline({ text, bold, italic, code }) {
+  if (code) return escapeCode(text)
+  let value = escapeText(text)
+  if (bold) value = `**${value}**`
+  if (italic) value = `*${value}*`
+  return value
+}
+
+function serializeLink(text, href) {
+  const destination = /[()]/.test(href) ? `<${href}>` : href
+  return `[${text}](${destination})`
+}
+
+function serializeInlines(inlines) {
+  let output = ''
+  let linkText = ''
+  let href
+  for (const segment of inlines) {
+    if (href && href !== segment.link) {
+      output += serializeLink(linkText, href)
+      linkText = ''
+    }
+    href = segment.link
+    const text = serializeInline(segment)
+    if (href) linkText += text
+    else output += text
   }
-  return output.join('\n\n').replace(/\n{3,}/g, '\n\n')
+  if (href) output += serializeLink(linkText, href)
+  return output
+}
+
+function matchesBlocks(projection, expected) {
+  return projection.editable && JSON.stringify(canonicalBlocks(projection)) === JSON.stringify(expected)
+}
+
+export function editorRichTextMatches(projection, model) {
+  return matchesBlocks(projection, canonicalBlocks(model))
+}
+
+export function serializeEditorRichText(model) {
+  const expected = canonicalBlocks(model)
+  const source = expected.map(block => {
+    if (block.type === 'list') {
+      return block.items.map((item, index) => {
+        const marker = block.ordered ? `${index + 1}.` : '-'
+        const indentation = ' '.repeat(marker.length + 1)
+        const text = serializeInlines(item.inlines).replace(/\n/g, `\n${indentation}`)
+        return `${marker} ${text}`
+      }).join('\n')
+    }
+    const text = serializeInlines(block.inlines)
+    if (block.type === 'heading') return `${'#'.repeat(block.level)} ${text}`
+    if (block.type === 'blockquote') return `> ${text.replace(/\n/g, '\n> ')}`
+    return text
+  }).join('\n\n')
+  const projection = projectEditorRichText(source)
+  if (!matchesBlocks(projection, expected)) {
+    const reason = projection.editable ? '' : ` (${projection.reason})`
+    throw new Error(`This rich-text edit cannot round-trip without changing its text, formatting, or structure${reason}. Revise the draft and try again.`)
+  }
+  return source
 }

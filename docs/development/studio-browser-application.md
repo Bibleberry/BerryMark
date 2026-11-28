@@ -119,8 +119,9 @@ Optional fields distinguish **Authored value** from **Missing**. Required fields
 
 Each block draft is bound to the block digest and document revision from which it was opened. If that target changes before Apply, Studio reports a conflict instead of silently overwriting current values. The authored draft remains visible. You can:
 
-- **Rebase draft to current block** to retain the authored values and explicitly bind them to the refreshed target; or
-- **Reset draft** to discard the local form values and use the current applied block.
+- **Rebase draft to current block** to carry forward fields you changed and take the current values for untouched fields. The same rules apply to nested fields, which are matched by semantic ID.
+- For overlapping changes, review the **Draft value** and **Current value** for each listed field, section, rich-text region, or collection order. Choose which value to keep before Apply becomes available. If the current document removed a nested item or made its rich source read-only, copy any draft text you need before choosing the current value.
+- **Reset unapplied edits** discards the whole draft and reloads the current applied block.
 
 Rerenders, unrelated edits, undo/redo, compilation preflight, and cancelled saves preserve unapplied block drafts. Saving writes only applied document state, so Studio warns when unapplied drafts exist.
 
@@ -136,7 +137,9 @@ CB1, CB4 left/right bodies, and CB8 bodies use the server-provided rich-text pro
 - Representable line breaks, plain-text paste, and safe DOM text insertion.
 - Keyboard-navigable formatting toolbars with pressed-state formatting feedback and selection/caret restoration across local rerenders.
 
-The browser edits only a transient graphical model. It does not parse or serialize BerryMark source. Server-side projection and serialization remain the sole rich-text boundary. Nested/task/loose/multi-block lists, ordered lists not starting at 1, multi-paragraph quotations, comments, code fences, HTML, images, level-one headings, ambiguous inline-code/mark combinations, and editorial-comment regions remain read-only so applying another edit cannot normalize or discard them.
+The browser edits only a transient graphical model. It does not parse or serialize BerryMark source. Server-side projection and serialization remain the sole rich-text boundary. A link can span ordinary, bold, and italic text, including spaces between them. Studio verifies that edited rich text reparses with the same text, marks, links, and structure. If Markdown cannot represent the edit, such as a paragraph beginning with four ASCII spaces, Apply rejects the entire group and keeps the draft for revision.
+
+Nested/task/loose/multi-block lists, ordered lists not starting at 1, multi-paragraph quotations, comments, code fences, HTML, images, level-one headings, ambiguous inline-code/mark combinations, and editorial-comment regions remain read-only so applying another edit cannot normalize or discard them.
 
 ## Undo, redo, and compilation preflight
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BLOCK_TYPES, buildBlockOperations, creationSpec, normalizedFields } from '../src/studio/browser/block-operations.js'
+import { BLOCK_TYPES, buildBlockOperations, creationSpec, normalizedFields, reconcileBlockDraft } from '../src/studio/browser/block-operations.js'
 
 const digest = 'a'.repeat(64)
 const rich = [{ type: 'paragraph', inlines: [{ text: 'Rich body' }] }]
@@ -102,4 +102,55 @@ test('plain statements and prayer submit text without Markdown interpretation', 
   )
   assert.equal(prayer[0].operation, 'block.update')
   assert.equal(prayer[0].payload.changes.text.includes('*literal*'), true)
+})
+
+const card = (id, title, body) => ({ id, fields: normalizedFields('CARD', { Title: title, Body: body }) })
+const cards = items => ({ id: 'cards', type: 'CB5', cards: items, rich: {}, richReasons: {} })
+
+test('rebase retains independent nested edits, insertions and reorder without reminting IDs', () => {
+  const one = card('one', 'One', 'Original body')
+  const two = card('two', 'Two')
+  const newDraft = { ...card(null, 'Local addition'), draftKey: 'new-card' }
+  const added = card('existing-new-id', 'Current addition')
+  const baseline = cards([one, two])
+  const local = cards([two, card('one', 'Local title', one.fields.Body), newDraft])
+  const current = cards([one, two, added])
+  current.cards[0] = card('one', 'One', 'Current body')
+
+  const { data, conflicts } = reconcileBlockDraft(baseline, local, current)
+  assert.deepEqual(conflicts, [])
+  assert.deepEqual(data.cards, [two, card('one', 'Local title', 'Current body'), added, newDraft])
+  const operations = buildBlockOperations(current, data, digest)
+  assert.deepEqual(operations.map(entry => entry.operation), ['nested.move', 'nested.update', 'nested.add'])
+  assert.equal(operations[1].payload.reference, 'one')
+  assert.deepEqual(operations[1].payload.changes.fields, { Title: 'Local title' })
+  assert.equal(operations[2].payload.spec.id, undefined)
+})
+
+test('rebase exposes a locally edited deleted item without silently restoring its ID', () => {
+  const one = card('one', 'One')
+  const two = card('two', 'Two')
+  const baseline = cards([one, two])
+  const local = cards([card('one', 'My title'), two])
+  const current = cards([two])
+
+  const { conflicts } = reconcileBlockDraft(baseline, local, current)
+  assert.equal(conflicts.length, 1)
+  assert.equal(conflicts[0].label, 'cards · one · removed from current block')
+  assert.equal(conflicts[0].draft.Title, 'My title')
+  assert.equal(conflicts[0].canKeepDraft, false)
+  const result = reconcileBlockDraft(baseline, local, current, new Map([[conflicts[0].key, 'current']]))
+  assert.deepEqual(result, { data: current, conflicts: [] })
+})
+
+test('a deliberate draft resolution overrides only the overlapping nested field', () => {
+  const baseline = cards([card('one', 'Original title', 'Original body')])
+  const local = cards([card('one', 'My title', 'Original body')])
+  const current = cards([card('one', 'Current title', 'Current body')])
+  const { conflicts } = reconcileBlockDraft(baseline, local, current)
+  assert.equal(conflicts.length, 1)
+  assert.equal(conflicts[0].label, 'cards · one · Title')
+
+  const result = reconcileBlockDraft(baseline, local, current, new Map([[conflicts[0].key, 'draft']]))
+  assert.deepEqual(result, { data: cards([card('one', 'My title', 'Current body')]), conflicts: [] })
 })
