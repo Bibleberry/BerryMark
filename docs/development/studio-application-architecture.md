@@ -1,45 +1,67 @@
-# BerryMark Studio Build 02 — Architecture and API Integration
+# BerryMark Studio Build 03 — Architecture and API Integration
 
 ## Design constraints
 
-Build 02 wraps the accepted Build 01 document engine in a lightweight local application. It does not introduce another parser, serializer, manuscript model, production frontend framework, database, or runtime dependency.
+Build 03 extends the accepted document engine and local Build 02 application with graphical CB1–CB9 authoring, atomic operation groups, exact session history, additive diagnostic targets, and read-only compilation preflight. It does not introduce another browser manuscript parser/serializer, production frontend framework, database, or runtime dependency.
 
-The implementation is vanilla HTML, CSS, and JavaScript in Chromium, served by a small Node.js HTTP server. This keeps ordinary startup to one command and leaves the existing CLI, parser, compiler, import planners, and administrative draft tooling independent.
-
-`@playwright/test` is pinned to `1.65.1` as a **development-only** dependency for repeatable Chromium interaction tests. It is not imported by the application or Studio server. No production dependency was added.
+The implementation is vanilla HTML, CSS, and JavaScript in Chromium, served by a small Node.js HTTP server. The existing CLI, parser, compiler, import planners, and administrative draft tooling remain independent. `@playwright/test` is pinned to `1.65.1` as a **development-only** dependency; no production dependency was added.
 
 ## Responsibility map
 
 | Path | Responsibility |
 | --- | --- |
-| `src/studio/document-engine.js` | Sole authority for manuscript structure, mutations, validation, serialization, and review-state transitions; unchanged from accepted Build 01 |
-| `src/studio/application/document-sessions.js` | In-memory per-document sessions, UUID identifiers, revision checks, operation dispatch, snapshots, and structured request errors |
+| `src/studio/document-engine.js` | Sole authority for manuscript structure, semantic identity, mutations, validation, source serialization, review-state transitions, rich-header repair, and exact checkpoint restoration |
+| `src/studio/rich-text.js` | Server-side projection of supported source into a bounded graphical model and serialization of submitted models back to source |
+| `src/studio/application/document-sessions.js` | In-memory sessions, revision and target-digest checks, atomic groups, operation dispatch, undo/redo checkpoints, rich projections, compilation, and structured request errors |
 | `src/studio/application/server.js` | Loopback HTTP transport, fixed browser-asset allowlist, JSON API, origin controls, request limits, and security headers |
 | `src/studio/studio-cli.js` | Single-command startup, port selection, startup diagnostics, and shutdown |
-| `src/studio/browser/app.js` | Presentation state, selected screen, file-handle lifetime, dirty state, confirmations, and operation requests |
-| `src/studio/browser/block-view.js` | Read-only rendering of all nine Content Block types and complete interpreted structure |
+| `src/studio/browser/app.js` | Presentation and draft state, selected screen, file-handle lifetime, dirty state, confirmations, diagnostic navigation, history/preflight requests, and focus restoration |
+| `src/studio/browser/block-operations.js` | Pure creation specs, field normalization, and bounded atomic operation-group construction for every block/nested editor |
+| `src/studio/browser/block-editor.js` | Safe graphical CB1–CB9 rendering, optional-field state, nested draft manipulation, and transient rich-editor DOM projection |
+| `src/studio/browser/block-view.js` | Read-only rendering fallback for unsupported documents and complete interpreted structure |
 | `src/studio/browser/files.js` | Chromium picker handles, fatal UTF-8 decoding, SHA-256, permission checks, external-change checks, writes, and read-back |
 | `src/studio/browser/review-state-file.js` | Shared review-companion validation, two-file save transaction, and interrupted-save recovery |
 | `src/studio/browser/api-client.js` | Same-origin JSON transport with the required application header |
 
-The browser never computes an edited manuscript on its own. Every metadata or screen mutation is sent to the server-side engine, and the returned engine snapshot replaces the displayed snapshot. File handles, selection, dialog state, and the last saved digest are host state, not an alternative manuscript representation.
+The browser never computes an edited manuscript on its own. Every applied mutation is sent to the server-side engine, and the returned engine snapshot replaces the displayed snapshot. File handles, selection, dialog state, unapplied drafts, and the last saved digest are host state, not an alternative manuscript representation.
 
-## Session and mutation model
+## Session, target, and mutation model
 
-`StudioDocumentSessions` creates independent in-memory sessions. A session snapshot contains the session ID, monotonically increasing revision, filename, status, editability, source digest, metadata, ordered screens, engine diagnostics, review diagnostics, and newline mode.
+`StudioDocumentSessions` creates independent in-memory sessions. A snapshot contains the session ID, monotonically increasing revision, filename, status, editability, source digest, metadata, ordered screens, engine/review diagnostics, newline mode, per-block/nested `targets`, server rich-text `richText` projections, and `canUndo`/`canRedo` flags.
 
-Supported operations are deliberately limited to Build 02 scope:
+Supported manuscript operations are:
 
-- `metadata.set`
-- `metadata.delete`
-- `screen.add`
-- `screen.update`
-- `screen.move`
-- `screen.remove`
+- `metadata.set`, `metadata.delete`
+- `screen.add`, `screen.update`, `screen.move`, `screen.remove`
+- `block.add`, `block.update`, `block.move`, `block.remove`
+- `nested.add`, `nested.update`, `nested.move`, `nested.remove`
+- `richText.update`, `richText.repairHeader`
 
-An operation request carries one expected revision. The operations endpoint accepts either `{ revision, operation, payload }` or `{ revision, operations: [{ operation, payload }, ...] }`. For a group, the session stages each operation through the existing engine on an isolated working copy. A failure leaves the session and revision unchanged. A successful group advances the revision once when the exact serialized source changes. Group responses return ordered `results`; individual requests return `result`. Serialize requests from the browser also carry the expected revision so a stale snapshot cannot silently write a different revision. Session IDs are random and sessions are isolated; the server provides no list-all-documents route.
+The operations endpoint also accepts `history.undo` and `history.redo` as session-history requests. It receives either `{ revision, operation, payload }` or `{ revision, operations: [{ operation, payload }, ...] }`. Groups are bounded to 1–1000 operations.
 
-New documents contain only the engine's minimal BerryMark version and an empty Challenge title. Studio does not supply editorial, publishing, Scripture, or rights values.
+Every request carries an expected revision. Block Apply payloads additionally carry the target's `expectedTargetDigest`. Before a group starts, every supplied target precondition is checked against the original pre-transaction document. The group then runs on an isolated engine fork. Any failure leaves the session, source, review state, and revision unchanged. A successful nonempty group advances the revision once when exact serialized source changes and returns ordered `results`.
+
+Block/nested creation discards any browser-supplied persistent `id`; only the engine allocates semantic IDs. Browser nested drafts use temporary `draftKey` values solely for local control identity.
+
+## Exact history
+
+Before each applied source-changing mutation, the session records the exact serialized manuscript and serialized review state. Undo/redo restores those checkpoints through the engine rather than reconstructing source from an AST or graphical model. The session retains at most 100 undo checkpoints, clears redo on a new mutation, and increments the revision for every history restoration. Undo/redo therefore changes source and review state exactly while remaining subject to normal revision conflict checks.
+
+Unapplied browser drafts are deliberately outside this checkpoint history. They are captured before busy rerenders and retained across unrelated snapshots, history operations, cancelled saves, and target conflicts. A conflict requires explicit rebase or reset; refreshing the authoritative snapshot never silently replaces authored draft values.
+
+## Rich-text boundary
+
+The server projects CB1, CB4 left/right, and CB8 bodies independently. Supported models contain paragraphs, level 2/3 headings, text segments, bold, italic, inline code, absolute HTTP(S) links, and representable breaks. Unsupported block/inline constructs and ambiguous combinations return an explicit read-only projection with a reason.
+
+The browser's `contenteditable` region is only a transient graphical editor. It reads known DOM nodes and text into that model; it does not parse Markdown or serialize manuscript source. Paste is forced to plain text. On Apply, `richText.update` sends the model to the server, which validates and serializes it. Surrounding whitespace and reserved prose are normalized only within the submitted rich region. Unsupported source elsewhere remains exact.
+
+`richText.repairHeader` inserts only a required missing blank line before a rich body when needed; it does not otherwise reflow the block.
+
+## Compilation preflight
+
+`POST /api/documents/:id/compile` requires the current revision. The session serializes exact current source, validates through the engine, and calls the existing pure compiler with that source. The response binds the compilation to the session ID, revision, and source SHA-256.
+
+Preflight does not mutate the document or session history, write files, perform network I/O, contact Sanity, or change approval/publication state. The browser invalidates the displayed preflight when the applied revision changes. A successful candidate remains subject to the compiler's established review report and does not imply schema completeness, import readiness, rights verification, editorial approval, or publication readiness.
 
 ## HTTP API
 
@@ -51,41 +73,49 @@ All API requests require `X-BerryMark-Studio: 1`. Mutation requests use JSON bod
 | `POST /api/documents` with `action: "new"` | Create an incomplete document |
 | `POST /api/documents` with `action: "open"` | Open exact source and optional engine review state |
 | `GET /api/documents/:id` | Read the current engine snapshot |
-| `POST /api/documents/:id/operations` | Apply one operation or an atomic group at the expected revision |
+| `POST /api/documents/:id/operations` | Apply one operation, an atomic group, or exact session undo/redo at the expected revision |
+| `POST /api/documents/:id/compile` | Run revision- and source-digest-bound read-only compilation preflight |
 | `POST /api/documents/:id/serialize` | Obtain exact engine source, source digest, and serialized review state, with an optional revision check |
 
-Engine and request failures become structured JSON errors with stable codes and appropriate 4xx statuses. Unexpected internal errors return a generic message rather than a raw stack trace.
+Recognized operations with invalid values produce structured 422 errors. Target/revision conflicts and read-only mutations retain explicit 409 behavior. Top-level malformed operation requests retain their established 400 behavior. Unexpected internal errors return a generic message rather than a raw stack trace.
 
-There are no server routes for reading, writing, listing, or deleting user files; no shell execution route; no remote fetch route; no Sanity integration; and no manuscript static directory. Local files move between Chromium and the in-memory engine only through the explicit JSON open/serialize calls after user picker authorization.
+There are no server routes for reading, writing, listing, or deleting user files; no shell execution route; no remote fetch route; no Sanity integration; and no manuscript static directory. Local files move between Chromium and the in-memory engine only through explicit JSON open/serialize calls after user picker authorization.
 
 ## Local security boundary
 
 - The CLI binds to `127.0.0.1`; `listenStudio` rejects non-loopback hosts.
 - `Host` must match the active loopback origin and port.
 - API requests require the application header. Supplied `Origin` and `Sec-Fetch-Site` values must be same-origin. No CORS permission is emitted.
-- Only fixed browser assets are served. Unknown paths, traversal attempts, filesystem-looking routes, and unsupported methods are rejected.
+- Only fixed browser assets are served, including the two graphical-editor modules. Unknown paths, traversal attempts, filesystem-looking routes, and unsupported methods are rejected.
 - Responses use `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`, and `Referrer-Policy: no-referrer`.
 - Content Security Policy defaults to self, disallows objects, base-URL changes, framing, and cross-origin connections.
-- Authored strings are inserted with DOM `textContent`, not HTML parsing. Markdown links and script-like source are displayed as text, not activated.
+- Authored strings are inserted with DOM `textContent`/text nodes, not HTML parsing. Markdown links and script-like source are not activated outside the bounded rich editor; generated rich links are restricted to absolute HTTP(S) URLs.
 - Browser saves use user-authorized Chromium handles. Permission and expected-digest checks precede ordinary overwrites.
 
 These controls reduce accidental and cross-origin exposure; they do not make the server suitable for a public or multi-user deployment.
 
 ## Source fidelity and dirty state
 
-Chromium reads bytes with fatal UTF-8 decoding. A UTF-8 BOM is retained rather than silently stripped. The existing engine preserves original line endings, final-newline state, unrelated source, and unchanged documents.
+Chromium reads bytes with fatal UTF-8 decoding. A UTF-8 BOM is retained rather than silently stripped. The engine preserves original line endings, final-newline state, unrelated source, and unchanged documents. Targeted edits use the concrete source index; ASTs are never used to regenerate unchanged manuscript source.
 
-Dirty state compares the current engine `sourceSha256` with the digest of the last verified save. A newly created document is dirty because it has no saved destination. An opened unchanged document is clean even if review recovery information needs a later companion finalization.
+Dirty state compares the current engine `sourceSha256` with the digest of the last verified save. Unapplied block/metadata drafts have separate explicit warning state. A newly created document is dirty because it has no saved destination. An opened unchanged document is clean even if review recovery information needs later companion finalization.
 
-Save success requires the shared two-file transaction, manuscript read-back digest equality, finalized companion recovery status, and reopening the serialized source through the engine. Only then does Studio replace the working session and clear the unsaved indicator.
+Save success requires the shared two-file transaction, manuscript read-back digest equality, finalized companion recovery status, and reopening the serialized source through the engine. Only then does Studio replace the working session and clear the unsaved indicator. The manuscript and companion writes remain recoverable, not atomic as a pair.
+
+## Additive diagnostic targeting
+
+Parser diagnostics retain their established string `target` for compiler/import compatibility. Build 03 adds an optional structured `studioTarget` containing semantic block/nested IDs, comparison section, field, and useful source location where available. The browser uses it to select a screen and focus the relevant graphical control. Missing fields can therefore target the actual incomplete structure rather than a generic document location.
 
 ## Test architecture
 
-- `test/studio-application.test.js` starts real loopback servers and exercises API, session, security, and error behavior.
-- `test/studio-review-state-file.test.js` uses real temporary files and rename-based single-file writes to verify exact bytes and interrupted transaction recovery.
-- `test-browser/studio.spec.js` drives actual Chromium interactions through Playwright. Its memory handles emulate picker, permission, and write failures; they are not presented as proof of real disk behavior.
+- `test/studio-build-03-application.test.js` exercises real sessions across all block/nested operation families, rollback, pre-transaction target checks, conflicts, exact history, compile preflight, rich updates, and header repair.
+- `test/studio-diagnostic-targets.test.js` verifies additive block, nested, section, and Scripture diagnostic targets.
+- `test/studio-rich-text.test.js` verifies supported round trips, escaping, links/code, unsupported read-only behavior, malformed models, and empty content.
+- `test/studio-block-operations.test.js` verifies all creation specs, nested add/update/remove/reorder operation shapes, rich/footer repair behavior, and literal plain-text fields.
+- `test-browser/studio-authoring.spec.js` drives actual Chromium through all-block construction/population/formatting/saving, history/preflight/draft safety, conflict/rebase/atomic rejection, and diagnostic/move/remove behavior.
+- Existing application and real-filesystem tests retain API security, exact-byte, review-state, and interrupted-save coverage; `test-browser/studio.spec.js` retains the accepted Build 02 workflows.
 - `playwright.config.js` starts Studio on an isolated test port and permits an environment-selected Chromium binary through `BERRYMARK_CHROMIUM_PATH`.
 
-## Build 02 boundary
+## Build 03 boundary
 
-Content Block cards are read-only. There is no WYSIWYG editor, block-creation interface, CMS synchronization, publication control, approval-certification workflow, account system, cloud storage, translation selection, Bible lookup, manuscript generation, or Build 03 implementation. Editorial values remain visible but read-only, and valid working status never implies approval or publication readiness.
+Build 03 is not a general WYSIWYG Markdown editor. Rich-text support is intentionally minimal and unsupported source remains read-only. Publishing/editorial fields remain read-only. There is no CMS synchronization, publication control, approval-certification workflow, account system, cloud storage, translation selection, Bible lookup, AI authoring, manuscript generation, or Build 04 implementation. Validation and compilation never imply approval or publication readiness.

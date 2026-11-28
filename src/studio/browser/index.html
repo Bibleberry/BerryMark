@@ -22,6 +22,11 @@
         <button type="button" id="save-button" class="button button-primary" disabled>Save</button>
         <button type="button" id="save-as-button" class="button button-quiet" disabled>Save As</button>
       </div>
+      <div class="authoring-actions" role="group" aria-label="Authoring actions">
+        <button type="button" id="undo-button" class="button button-quiet" disabled>Undo</button>
+        <button type="button" id="redo-button" class="button button-quiet" disabled>Redo</button>
+        <button type="button" id="preflight-button" class="button button-quiet" disabled>Compile preflight</button>
+      </div>
       <div class="document-identity">
         <span class="document-name" id="document-name">No document open</span>
         <span class="unsaved-indicator" id="unsaved-indicator" hidden>Unsaved changes</span>
@@ -66,7 +71,7 @@
           <dl class="welcome-facts">
             <div><dt>Authoritative product</dt><dd>Your <code>.berry.md</code> file</dd></div>
             <div><dt>Network boundary</dt><dd>This computer only</dd></div>
-            <div><dt>Content Blocks</dt><dd>All nine types, read-only in Build 02</dd></div>
+            <div><dt>Content Blocks</dt><dd>All nine types, graphically editable</dd></div>
           </dl>
         </section>
 
@@ -77,11 +82,25 @@
               <h1 id="screen-heading"></h1>
               <p class="screen-label" id="screen-label"></p>
             </div>
-            <button type="button" class="button button-secondary" id="edit-screen-button">Edit screen</button>
+            <div class="workspace-actions">
+              <button type="button" class="button button-primary" id="add-block-button" data-focus-key="add-block-button">Add Content Block</button>
+              <button type="button" class="button button-secondary" id="edit-screen-button">Edit screen</button>
+            </div>
           </header>
+          <section class="preflight-panel" id="preflight-panel" hidden aria-labelledby="preflight-title">
+            <div>
+              <h2 id="preflight-title">Read-only compilation preflight</h2>
+              <p id="preflight-status">No compilation preflight has been run.</p>
+            </div>
+            <details id="preflight-details" hidden>
+              <summary>Compilation diagnostics and review report</summary>
+              <pre id="preflight-output"></pre>
+            </details>
+          </section>
           <div class="empty-screen" id="empty-screen" hidden>
             <h2>This screen has no Content Blocks.</h2>
-            <p>The empty structure remains editable and will be reported as incomplete. Graphical block editing is scheduled for Build 03.</p>
+            <p>The empty structure remains editable and will be reported as incomplete. Add any of the nine registered types when you are ready.</p>
+            <button type="button" class="button button-primary" id="empty-add-block">Add a Content Block</button>
           </div>
           <div class="block-list" id="block-list"></div>
         </section>
@@ -135,7 +154,7 @@
             </div>
             <button type="submit" class="button button-secondary metadata-submit" id="apply-metadata">Apply document information</button>
             <p class="form-note" id="metadata-draft-note" hidden>Document information has unapplied edits.</p>
-            <p class="form-note">Changes go through the Build 01 metadata API. Saving the file is a separate action.</p>
+            <p class="form-note">Changes go through the targeted document-engine API. Saving the file is a separate action.</p>
           </form>
           <div class="readonly-metadata" id="readonly-metadata" hidden>
             <h3>Publishing and editorial record <span>Read-only</span></h3>
@@ -201,6 +220,25 @@
       <div class="dialog-actions">
         <button type="button" class="button button-quiet" data-close-dialog="screen-dialog">Cancel</button>
         <button type="submit" class="button button-primary" id="screen-dialog-submit" value="save">Add screen</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="block-dialog" class="studio-dialog" aria-labelledby="block-dialog-title">
+    <form method="dialog" id="block-form">
+      <div class="dialog-heading">
+        <p class="panel-kicker">Screen content</p>
+        <h2 id="block-dialog-title">Add a Content Block</h2>
+      </div>
+      <p>Studio creates a structurally safe incomplete block and generates its semantic ID. No Scripture, rights, approval, or publishing values are inferred.</p>
+      <div class="field-group">
+        <label for="block-type">Registered block type</label>
+        <select id="block-type" required></select>
+        <p class="field-state" id="block-type-description"></p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="button button-quiet" data-close-dialog="block-dialog">Cancel</button>
+        <button type="submit" class="button button-primary" id="block-dialog-submit" value="add">Add block</button>
       </div>
     </form>
   </dialog>

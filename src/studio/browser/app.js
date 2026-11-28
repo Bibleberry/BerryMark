@@ -1,5 +1,13 @@
 import { studioApi } from './api-client.js'
 import { renderBlocks } from './block-view.js'
+import {
+  applyLocalEditorAction,
+  captureEditorData,
+  createEditorData,
+  formatRichSelection,
+  renderBlockEditors
+} from './block-editor.js'
+import { BLOCK_TYPES, buildBlockOperations, creationSpec } from './block-operations.js'
 import { fileAccess, isPickerCancellation, meaningfulFileError } from './files.js'
 import { recoverReviewCompanion, saveReviewBoundDocument } from './review-state-file.js'
 
@@ -15,6 +23,9 @@ const state = {
   partialSave: null,
   metadataBaseline: null,
   metadataDraft: null,
+  blockDrafts: new Map(),
+  preflight: null,
+  focusAfterRender: null,
   busy: false,
   screenDialogMode: null,
   saveDialog: null
@@ -22,6 +33,36 @@ const state = {
 
 function isDirty() {
   return Boolean(state.document && (state.savedDigest === null || state.document.sourceSha256 !== state.savedDigest))
+}
+
+function hasUnappliedBlockDrafts() {
+  return [...state.blockDrafts.values()].some(draft => draft.dirty)
+}
+
+function hasUnappliedDrafts() {
+  return Boolean(state.metadataDraft || hasUnappliedBlockDrafts())
+}
+
+function findBlock(id) {
+  for (const screen of state.document?.screens ?? []) {
+    const block = screen.blocks.find(item => item.id === id)
+    if (block) return { block, screen }
+  }
+  return null
+}
+
+function currentFocusToken() {
+  const active = document.activeElement
+  if (!active || active === document.body) return null
+  if (active.id) return { id: active.id }
+  if (active.dataset.focusKey) return { focusKey: active.dataset.focusKey }
+  return null
+}
+
+function restoreFocus(token) {
+  if (!token) return
+  const target = token.id ? byId(token.id) : [...document.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === token.focusKey)
+  target?.focus({ preventScroll: true })
 }
 
 function showNotice(message, kind = 'info') {
@@ -55,9 +96,28 @@ function confirmAction(message) {
   return globalThis.confirm(message)
 }
 
+function navigateToDiagnostic(target) {
+  const located = findBlock(target.blockId)
+  if (!located) return
+  state.selectedScreenId = located.screen.id
+  state.focusAfterRender = target.nestedId
+    ? `nested:${target.nestedId}:first`
+    : target.section ? `section:${target.section}:title` : `block:${target.blockId}:apply`
+  render()
+  const article = [...byId('block-list').querySelectorAll('.content-block')].find(node => node.dataset.blockId === target.blockId)
+  article?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  if (target.field) {
+    const scope = target.nestedId
+      ? [...article.querySelectorAll('[data-nested-id]')].find(node => node.dataset.nestedId === target.nestedId)
+      : target.section ? article.querySelector(`[data-section="${target.section}"]`) : article
+    const control = scope?.querySelector(`[data-path="fields.${target.field}"]`)
+    control?.focus({ preventScroll: true })
+  }
+}
+
 function ensureDiscardAllowed() {
-  if (state.metadataDraft) {
-    return confirmAction('This document has unapplied document information. Continue and discard it and any unsaved changes? The last saved file will not be changed.')
+  if (hasUnappliedDrafts()) {
+    return confirmAction('This document has unapplied edits. Continue and discard those drafts and any unsaved changes? The last saved file will not be changed.')
   }
   return !isDirty() || confirmAction('This document has unsaved changes. Continue and discard those working changes? The last saved file will not be changed.')
 }
@@ -70,6 +130,70 @@ function createButton(label, className, action, ariaLabel = label) {
   button.setAttribute('aria-label', ariaLabel)
   button.addEventListener('click', action)
   return button
+}
+
+function captureBlockDraft(article, { force = false } = {}) {
+  const id = article?.dataset.blockId
+  const located = findBlock(id)
+  if (!located || !state.document.editable) return null
+  let draft = state.blockDrafts.get(id)
+  if (!draft) {
+    const data = createEditorData(located.block, state.document.richText)
+    draft = {
+      data,
+      baseline: structuredClone(data),
+      baseDigest: state.document.targets[id],
+      baseRevision: state.document.revision,
+      dirty: false,
+      conflict: false
+    }
+  }
+  captureEditorData(article, draft.data)
+  draft.dirty = force || JSON.stringify(draft.data) !== JSON.stringify(draft.baseline)
+  if (draft.dirty) state.blockDrafts.set(id, draft)
+  else state.blockDrafts.delete(id)
+  return draft.dirty ? draft : null
+}
+
+function captureActiveBlockDraft() {
+  const article = document.activeElement?.closest?.('.block-editor')
+  if (article) captureBlockDraft(article)
+}
+
+function updateDraftIndicators(article, draft) {
+  article.dataset.draft = String(Boolean(draft?.dirty))
+  const reset = article.querySelector('[data-editor-action="reset-draft"]')
+  if (reset) reset.hidden = !draft?.dirty
+  const note = article.querySelector('.block-draft-note')
+  if (note && draft?.dirty) note.textContent = `Unapplied edits · based on revision ${draft.baseRevision}. Apply commits this block as one atomic group.`
+  if (note && !draft?.dirty) note.textContent = 'Edit fields locally, then Apply. Saving the manuscript remains a separate action.'
+}
+
+function renderPreflight() {
+  const panel = byId('preflight-panel')
+  panel.hidden = !state.document
+  byId('preflight-button').disabled = !state.document || state.busy
+  if (!state.document) return
+  const preflight = state.preflight
+  const current = preflight && preflight.id === state.document.id &&
+    preflight.revision === state.document.revision && preflight.sourceSha256 === state.document.sourceSha256
+  byId('preflight-status').textContent = !preflight
+    ? 'No compilation preflight has been run for this working document.'
+    : !current
+      ? 'The working document changed after the last preflight. Run it again for the current source.'
+      : preflight.result.ok
+        ? 'Compilation succeeded and produced a local candidate. This is not editorial approval, Sanity import, or publication readiness.'
+        : 'Compilation did not produce a candidate. Review the compilation diagnostics; the source remains unchanged.'
+  byId('preflight-details').hidden = !current
+  if (current) {
+    byId('preflight-output').textContent = JSON.stringify({
+      ok: preflight.result.ok,
+      sourceSha256: preflight.result.sourceSha256,
+      candidateScreens: preflight.result.sanityCandidate?.screens?.length ?? 0,
+      diagnostics: preflight.result.diagnostics,
+      reviewReport: preflight.result.reviewReport
+    }, null, 2)
+  }
 }
 
 function renderScreens() {
@@ -209,6 +333,9 @@ function renderDiagnostics() {
       location.textContent = `Line ${diagnostic.line}${diagnostic.column ? `, column ${diagnostic.column}` : ''}`
       item.append(location)
     }
+    if (diagnostic.studioTarget?.blockId && findBlock(diagnostic.studioTarget.blockId)) {
+      item.append(createButton('Open targeted editor', 'diagnostic-target', () => navigateToDiagnostic(diagnostic.studioTarget)))
+    }
     list.append(item)
   }
   byId('no-diagnostics').hidden = diagnostics.length > 0
@@ -234,6 +361,10 @@ function render() {
   byId('add-screen-button').disabled = !document?.editable || state.busy
   byId('empty-add-screen').disabled = !document?.editable || state.busy
   byId('edit-screen-button').disabled = !document?.editable || state.busy
+  byId('add-block-button').disabled = !selected || !document?.editable || state.busy
+  byId('empty-add-block').disabled = !selected || !document?.editable || state.busy
+  byId('undo-button').disabled = !document?.canUndo || state.busy
+  byId('redo-button').disabled = !document?.canRedo || state.busy
   const status = document?.status ?? 'empty'
   byId('validation-summary').dataset.status = status
   byId('validation-text').textContent = {
@@ -251,23 +382,39 @@ function render() {
     byId('screen-heading').textContent = selected.heading || screenName(selected)
     byId('screen-label').textContent = selected.label ? `${selected.label} · ID ${selected.id}` : `ID ${selected.id}`
     byId('empty-screen').hidden = selected.blocks.length > 0
-    renderBlocks(byId('block-list'), selected)
+    if (document.editable) {
+      renderBlockEditors(byId('block-list'), selected, {
+        document,
+        drafts: state.blockDrafts,
+        busy: state.busy
+      })
+    } else {
+      renderBlocks(byId('block-list'), selected)
+    }
   } else {
     byId('block-list').replaceChildren()
   }
   renderMetadata()
   renderDiagnostics()
+  renderPreflight()
+  const pendingFocus = state.focusAfterRender
+  state.focusAfterRender = null
+  if (pendingFocus) restoreFocus({ focusKey: pendingFocus })
 }
 
 async function runBusy(action) {
   if (state.busy) return
+  captureActiveBlockDraft()
+  const focus = currentFocusToken()
   state.busy = true
   render()
   try {
     await action()
   } finally {
     state.busy = false
+    const intentionalFocus = state.focusAfterRender
     render()
+    if (!intentionalFocus) restoreFocus(focus)
   }
 }
 
@@ -277,7 +424,8 @@ function adoptDocument(document, {
   reviewHandle = null,
   reviewRecovery = null,
   hostDiagnostics = [],
-  metadataDraft = null
+  metadataDraft = null,
+  blockDrafts = null
 } = {}) {
   state.document = document
   state.selectedScreenId = document.screens[0]?.id ?? null
@@ -287,6 +435,9 @@ function adoptDocument(document, {
   state.reviewRecovery = reviewRecovery
   state.hostDiagnostics = hostDiagnostics
   state.metadataDraft = metadataDraft
+  state.blockDrafts = blockDrafts ?? new Map()
+  state.preflight = null
+  state.focusAfterRender = null
   state.partialSave = null
 }
 
@@ -522,6 +673,8 @@ async function submitSaveDestinations(event) {
 
 async function saveDocument(saveAsRequested = false, destinations = null) {
   if (!state.document || state.busy) return
+  captureActiveBlockDraft()
+  if (!destinations && hasUnappliedDrafts() && !confirmAction('Unapplied editor drafts are not included in the manuscript save. Continue saving the last applied working document? Cancel preserves every draft without writing either file.')) return
   const saveAs = saveAsRequested || !state.manuscriptHandle
   if (!destinations && (saveAs || !state.reviewHandle)) {
     openSaveDialog(saveAs)
@@ -592,13 +745,179 @@ async function saveDocument(saveAsRequested = false, destinations = null) {
         manuscriptHandle,
         reviewHandle,
         reviewRecovery: reviewReadback,
-        metadataDraft: state.metadataDraft
+        metadataDraft: state.metadataDraft,
+        blockDrafts: state.blockDrafts
       })
       showNotice('Saved the manuscript and finalized its matching review companion. Read-back verification passed.', 'success')
     } catch (error) {
       if (!saveAs && serialized && error?.phase) state.partialSave = { phase: error.phase, targetSha256: serialized.sourceSha256 }
       if (isPickerCancellation(error)) showNotice('File selection was cancelled. The working document and its unsaved changes are still open.')
       else showNotice(meaningfulFileError(error), 'error')
+    }
+  })
+}
+
+function openAddBlockDialog() {
+  if (!currentScreen() || !state.document?.editable) return
+  const select = byId('block-type')
+  select.replaceChildren()
+  for (const [type, name, description] of BLOCK_TYPES) {
+    const option = document.createElement('option')
+    option.value = type
+    option.textContent = `${type} · ${name}`
+    option.title = description
+    select.append(option)
+  }
+  byId('block-type-description').textContent = BLOCK_TYPES[0][2]
+  byId('block-dialog').showModal()
+  select.focus()
+}
+
+async function submitBlock(event) {
+  event.preventDefault()
+  const type = byId('block-type').value
+  const screen = currentScreen()
+  if (!screen || !type) return
+  byId('block-dialog').close()
+  await runBusy(async () => {
+    try {
+      const response = await studioApi.mutate(state.document, 'block.add', {
+        screenId: screen.id,
+        spec: creationSpec(type)
+      })
+      state.document = response
+      state.selectedScreenId = screen.id
+      state.focusAfterRender = `block:${response.result}:apply`
+      state.hostDiagnostics = []
+      showNotice(`${type} added with stable semantic ID ${response.result}. Populate it and Apply its changes; incomplete working states are allowed.`, 'success')
+    } catch (error) {
+      showNotice(meaningfulFileError(error), 'error')
+    }
+  })
+}
+
+async function applyBlock(article) {
+  const id = article.dataset.blockId
+  const draft = captureBlockDraft(article)
+  if (!draft) {
+    showNotice('No Content Block changes to apply.')
+    return
+  }
+  const located = findBlock(id)
+  if (!located) return
+  let operations
+  try {
+    operations = buildBlockOperations(located.block, draft.data, draft.baseDigest)
+  } catch (error) {
+    showNotice(error.message, 'error')
+    return
+  }
+  if (!operations.length) {
+    state.blockDrafts.delete(id)
+    render()
+    showNotice('No Content Block changes to apply.')
+    return
+  }
+  await runBusy(async () => {
+    try {
+      const response = await studioApi.mutateGroup(state.document, operations)
+      state.document = response
+      state.blockDrafts.delete(id)
+      state.hostDiagnostics = []
+      state.focusAfterRender = `block:${id}:apply`
+      showNotice(`Applied ${operations.length} atomic Content Block ${operations.length === 1 ? 'operation' : 'operations'}. Save to write them to the manuscript.`, 'success')
+    } catch (error) {
+      if (error.status === 409) {
+        draft.conflict = true
+        state.blockDrafts.set(id, draft)
+        try {
+          state.document = await studioApi.get(state.document.id)
+        } catch {
+          // The original snapshot and the unapplied draft remain intact.
+        }
+        showNotice(`No Content Block changes were applied. The block or revision changed; your draft is preserved. Review the current block, then rebase or reset the draft. ${meaningfulFileError(error)}`, 'error')
+      } else {
+        const outcome = error.status >= 400 && error.status < 500
+          ? 'No Content Block changes were applied.'
+          : 'Studio could not confirm whether the Content Block changes were applied.'
+        showNotice(`${outcome} Your draft is preserved. ${meaningfulFileError(error)}`, 'error')
+      }
+    }
+  })
+}
+
+async function moveBlock(id, destinationScreenId, index) {
+  if (!state.document?.editable) return
+  await runBusy(async () => {
+    try {
+      state.document = await studioApi.mutate(state.document, 'block.move', { id, destinationScreenId, index })
+      state.selectedScreenId = destinationScreenId
+      state.focusAfterRender = `block:${id}:apply`
+      showNotice('Content Block order updated. Its semantic ID and compiler key are unchanged.', 'success')
+    } catch (error) {
+      showNotice(meaningfulFileError(error), 'error')
+    }
+  })
+}
+
+async function removeBlock(id) {
+  const located = findBlock(id)
+  if (!located || !state.document?.editable) return
+  if (!confirmAction(`Remove ${id} and all of its nested content from the working document?\n\nThis does not change the file until you save. Cancel keeps the block.`)) return
+  await runBusy(async () => {
+    try {
+      state.document = await studioApi.mutate(state.document, 'block.remove', { id })
+      state.blockDrafts.delete(id)
+      state.focusAfterRender = 'add-block-button'
+      showNotice('Content Block removed from the working document. Save to write the change.', 'success')
+    } catch (error) {
+      showNotice(meaningfulFileError(error), 'error')
+    }
+  })
+}
+
+function rebaseBlockDraft(id) {
+  const draft = state.blockDrafts.get(id)
+  const located = findBlock(id)
+  if (!draft || !located) return
+  draft.baseDigest = state.document.targets[id]
+  draft.baseRevision = state.document.revision
+  draft.baseline = createEditorData(located.block, state.document.richText)
+  draft.conflict = false
+  draft.dirty = true
+  state.focusAfterRender = `block:${id}:apply`
+  render()
+  showNotice('The preserved draft now targets the current block revision. Review both values before applying it.')
+}
+
+async function performHistory(direction) {
+  if (!state.document || state.busy) return
+  await runBusy(async () => {
+    try {
+      state.document = await studioApi.mutate(state.document, `history.${direction}`, {})
+      showNotice(`${direction === 'undo' ? 'Undo' : 'Redo'} restored an exact source and review-state checkpoint. Unapplied drafts were preserved.`, 'success')
+    } catch (error) {
+      showNotice(meaningfulFileError(error), 'error')
+    }
+  })
+}
+
+async function runPreflight() {
+  if (!state.document || state.busy) return
+  await runBusy(async () => {
+    try {
+      const result = await studioApi.compile(state.document)
+      state.preflight = {
+        id: state.document.id,
+        revision: state.document.revision,
+        sourceSha256: state.document.sourceSha256,
+        result
+      }
+      showNotice(result.ok
+        ? 'Read-only compilation preflight succeeded. No files, Sanity content, approval, or publication state changed.'
+        : 'Read-only compilation preflight completed without a candidate. Review its diagnostics.', result.ok ? 'success' : 'error')
+    } catch (error) {
+      showNotice(meaningfulFileError(error), 'error')
     }
   })
 }
@@ -623,13 +942,92 @@ byId('summary-state').addEventListener('change', () => {
 byId('add-screen-button').addEventListener('click', () => openScreenDialog('add'))
 byId('empty-add-screen').addEventListener('click', () => openScreenDialog('add'))
 byId('edit-screen-button').addEventListener('click', () => openScreenDialog('edit', currentScreen()))
+byId('add-block-button').addEventListener('click', openAddBlockDialog)
+byId('empty-add-block').addEventListener('click', openAddBlockDialog)
+byId('block-form').addEventListener('submit', submitBlock)
+byId('block-type').addEventListener('change', () => {
+  byId('block-type-description').textContent = BLOCK_TYPES.find(([type]) => type === byId('block-type').value)?.[2] ?? ''
+})
+byId('undo-button').addEventListener('click', () => performHistory('undo'))
+byId('redo-button').addEventListener('click', () => performHistory('redo'))
+byId('preflight-button').addEventListener('click', runPreflight)
+byId('block-list').addEventListener('click', async event => {
+  const link = event.target.closest('.rich-inline a')
+  if (link) event.preventDefault()
+  const control = event.target.closest('[data-editor-action]')
+  if (!control || control.disabled) return
+  const article = control.closest('.block-editor')
+  if (!article) return
+  const id = article.dataset.blockId
+  const action = control.dataset.editorAction
+  if (action === 'apply-block') return applyBlock(article)
+  if (action === 'block-up' || action === 'block-down') {
+    const screen = currentScreen()
+    const index = screen.blocks.findIndex(block => block.id === id)
+    return moveBlock(id, screen.id, index + (action === 'block-up' ? -1 : 1))
+  }
+  if (action === 'block-remove') return removeBlock(id)
+  if (action === 'reset-draft') {
+    state.blockDrafts.delete(id)
+    state.focusAfterRender = `block:${id}:apply`
+    render()
+    return
+  }
+  if (action === 'rebase-draft') return rebaseBlockDraft(id)
+  if (action === 'rich-format') {
+    try {
+      if (formatRichSelection(control)) updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
+      else showNotice('Select text inside the rich-text block before applying formatting.')
+    } catch (error) {
+      showNotice(error.message, 'error')
+    }
+    return
+  }
+  const draft = captureBlockDraft(article, { force: true })
+  if (!draft) return
+  const focus = applyLocalEditorAction(article, draft.data, control)
+  draft.dirty = true
+  state.focusAfterRender = focus
+  render()
+})
+byId('block-list').addEventListener('input', event => {
+  const article = event.target.closest('.block-editor')
+  if (!article) return
+  if (event.target.matches('[data-path], [data-path-state], [data-rich-inline], [data-rich-block-type]')) {
+    updateDraftIndicators(article, captureBlockDraft(article))
+  }
+})
+byId('block-list').addEventListener('change', event => {
+  const article = event.target.closest('.block-editor')
+  if (!article) return
+  if (event.target.dataset.blockAction === 'move-to-screen') {
+    return moveBlock(article.dataset.blockId, event.target.value)
+  }
+  if (event.target.matches('[data-path-state]')) {
+    const input = event.target.closest('label').querySelector('[data-path]')
+    input.disabled = event.target.value === 'missing'
+    updateDraftIndicators(article, captureBlockDraft(article))
+  }
+  if (event.target.matches('[data-rich-block-type]')) {
+    updateDraftIndicators(article, captureBlockDraft(article))
+    const inline = event.target.closest('.rich-block').querySelector('[data-rich-inline]')
+    inline.classList.toggle('rich-heading-2', event.target.value === 'heading2')
+    inline.classList.toggle('rich-heading-3', event.target.value === 'heading3')
+  }
+})
+byId('block-list').addEventListener('paste', event => {
+  if (!event.target.closest('[data-rich-inline]')) return
+  event.preventDefault()
+  const text = event.clipboardData?.getData('text/plain') ?? ''
+  document.execCommand('insertText', false, text)
+})
 byId('dismiss-notice').addEventListener('click', clearNotice)
 for (const button of document.querySelectorAll('[data-close-dialog]')) {
   button.addEventListener('click', () => byId(button.dataset.closeDialog).close())
 }
 
 globalThis.addEventListener('beforeunload', event => {
-  if (!isDirty() && !state.metadataDraft) return
+  if (!isDirty() && !hasUnappliedDrafts()) return
   event.preventDefault()
   event.returnValue = ''
 })
