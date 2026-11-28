@@ -137,6 +137,18 @@ function appendSegment(parent, segment) {
   })
 }
 
+function richBlockType(richBlock) {
+  if (richBlock.type === 'heading') return `heading${richBlock.level}`
+  if (richBlock.type === 'list') return richBlock.ordered ? 'numbered-list' : 'bulleted-list'
+  return richBlock.type
+}
+
+function richInline(className, dataset, attributes, inlines) {
+  const inline = element('div', { className: `rich-inline ${className}`, dataset: { richInline: '', ...dataset }, attributes })
+  for (const segment of inlines) appendSegment(inline, segment)
+  return inline
+}
+
 function richRegion(block, data, region, label, disabled) {
   const source = region === 'body' ? block.body ?? block.text : block[region]?.body
   const model = data.rich?.[region]
@@ -152,44 +164,71 @@ function richRegion(block, data, region, label, disabled) {
   }
   model.forEach((richBlock, index) => {
     const row = element('div', { className: 'rich-block', dataset: { richBlockIndex: index } })
-    const controls = element('div', { className: 'rich-block-controls' })
+    const controls = element('div', {
+      className: 'rich-block-controls',
+      attributes: { role: 'toolbar', 'aria-label': `${label} block ${index + 1} formatting` }
+    })
     const type = element('select', {
       dataset: { richBlockType: '', focusKey: `rich-type:${region}:${index}` },
       attributes: { 'aria-label': `${label} block ${index + 1} type` }
     })
-    for (const [value, text] of [['paragraph', 'Paragraph'], ['heading2', 'Heading 2'], ['heading3', 'Heading 3']]) {
-      type.append(element('option', { text, attributes: { value } }))
-    }
-    type.value = richBlock.type === 'heading' ? `heading${richBlock.level}` : 'paragraph'
+    for (const [value, text] of [
+      ['paragraph', 'Paragraph'], ['heading2', 'Heading 2'], ['heading3', 'Heading 3'],
+      ['blockquote', 'Block quotation'], ['bulleted-list', 'Bulleted list'], ['numbered-list', 'Numbered list']
+    ]) type.append(element('option', { text, attributes: { value } }))
+    type.value = richBlockType(richBlock)
     type.disabled = disabled
     controls.append(type)
-    for (const [format, text] of [['bold', 'Bold'], ['italic', 'Italic'], ['code', 'Code'], ['link', 'Link']]) {
-      controls.append(button(text, 'rich-format', {
-        dataset: { format },
-        disabled,
-        ariaLabel: `${text} in ${label} block ${index + 1}`
-      }))
+    for (const [format, text, shortcut] of [['bold', 'Bold', 'Ctrl/⌘ B'], ['italic', 'Italic', 'Ctrl/⌘ I'], ['code', 'Code', ''], ['link', 'Link', 'Ctrl/⌘ K']]) {
+      const formatButton = button(text, 'rich-format', {
+        dataset: { format }, disabled, ariaLabel: `${text} in ${label} block ${index + 1}`
+      })
+      formatButton.setAttribute('aria-pressed', 'false')
+      if (shortcut) formatButton.title = shortcut
+      controls.append(formatButton)
     }
     controls.append(button('Remove block', 'remove-rich-block', {
       dataset: { index }, disabled: disabled || model.length === 1,
       ariaLabel: `Remove ${label} block ${index + 1}`
     }))
-    const inline = element('div', {
-      className: `rich-inline ${richBlock.type === 'heading' ? `rich-heading-${richBlock.level}` : ''}`,
-      dataset: { richInline: '', focusKey: `rich:${region}:${index}` },
-      attributes: {
-        contenteditable: disabled ? 'false' : 'true',
-        role: 'textbox',
-        'aria-multiline': 'true',
-        'aria-label': `${label} block ${index + 1}`,
-        spellcheck: 'true'
-      }
-    })
-    for (const segment of richBlock.inlines) appendSegment(inline, segment)
-    row.append(controls, inline)
+    row.append(controls)
+    if (richBlock.type === 'list') {
+      const list = element('div', { className: 'rich-list', dataset: { richList: '' } })
+      richBlock.items.forEach((item, itemIndex) => {
+        const itemRow = element('div', { className: 'rich-list-item' })
+        const marker = element('span', {
+          className: 'rich-list-marker', text: richBlock.ordered ? `${itemIndex + 1}.` : '•', attributes: { 'aria-hidden': 'true' }
+        })
+        const inline = richInline('', {
+          focusKey: `rich:${region}:${index}:item:${itemIndex}`,
+          listItemIndex: itemIndex
+        }, {
+          contenteditable: disabled ? 'false' : 'true', role: 'textbox', 'aria-multiline': 'false',
+          'aria-label': `${label} block ${index + 1}, item ${itemIndex + 1}`, spellcheck: 'true'
+        }, item.inlines)
+        const remove = button('Remove item', 'remove-list-item', {
+          dataset: { index, itemIndex }, disabled: disabled || richBlock.items.length === 1,
+          ariaLabel: `Remove ${label} block ${index + 1} item ${itemIndex + 1}`
+        })
+        itemRow.append(marker, inline, remove)
+        list.append(itemRow)
+      })
+      row.append(list, button('Add list item', 'add-list-item', { dataset: { index }, disabled }))
+    } else {
+      row.append(richInline(`${richBlock.type === 'heading' ? `rich-heading-${richBlock.level}` : ''} ${richBlock.type === 'blockquote' ? 'rich-quote' : ''}`, {
+        focusKey: `rich:${region}:${index}`
+      }, {
+        contenteditable: disabled ? 'false' : 'true', role: 'textbox', 'aria-multiline': 'true',
+        'aria-label': `${label} block ${index + 1}`, spellcheck: 'true'
+      }, richBlock.inlines))
+    }
     wrapper.append(row)
   })
-  wrapper.append(button('Add paragraph', 'add-rich-block', { disabled, dataset: { region } }))
+  const additions = element('div', { className: 'rich-additions' })
+  for (const [type, text] of [['paragraph', 'Add paragraph'], ['blockquote', 'Add quotation'], ['bulleted-list', 'Add bulleted list'], ['numbered-list', 'Add numbered list']]) {
+    additions.append(button(text, 'add-rich-block', { disabled, dataset: { region, richType: type } }))
+  }
+  wrapper.append(additions)
   return wrapper
 }
 
@@ -380,11 +419,22 @@ function readRichRegion(region) {
   const blocks = []
   for (const row of region.querySelectorAll(':scope > .rich-block')) {
     const type = row.querySelector('[data-rich-block-type]').value
-    blocks.push({
-      type: type === 'paragraph' ? 'paragraph' : 'heading',
-      ...(type === 'paragraph' ? {} : { level: Number(type.at(-1)) }),
-      inlines: readInlines(row.querySelector('[data-rich-inline]'))
-    })
+    const editables = [...row.querySelectorAll('[data-rich-inline]')]
+    if (type === 'bulleted-list' || type === 'numbered-list') {
+      blocks.push({
+        type: 'list', ordered: type === 'numbered-list',
+        items: editables.map(inline => ({ inlines: readInlines(inline) }))
+      })
+    } else {
+      const inlines = editables.length > 1
+        ? editables.flatMap((inline, index) => index ? [{ text: '\n' }, ...readInlines(inline)] : readInlines(inline))
+        : readInlines(editables[0])
+      blocks.push({
+        type: type.startsWith('heading') ? 'heading' : type,
+        ...(type.startsWith('heading') ? { level: Number(type.at(-1)) } : {}),
+        inlines
+      })
+    }
   }
   return blocks
 }
@@ -415,12 +465,49 @@ function newNested(kind) {
   }
 }
 
+function joinedListInlines(block) {
+  return block.items.flatMap((item, index) => index ? [{ text: '\n' }, ...item.inlines] : item.inlines)
+}
+
+export function changeRichBlockType(data, region, index, type) {
+  const current = data.rich[region][index]
+  const inlines = current.type === 'list' ? joinedListInlines(current) : current.inlines
+  if (type === 'bulleted-list' || type === 'numbered-list') {
+    data.rich[region][index] = {
+      type: 'list', ordered: type === 'numbered-list',
+      items: current.type === 'list' ? current.items : [{ inlines }]
+    }
+    return `rich:${region}:${index}:item:0`
+  }
+  data.rich[region][index] = type.startsWith('heading')
+    ? { type: 'heading', level: Number(type.at(-1)), inlines }
+    : { type, inlines }
+  return `rich:${region}:${index}`
+}
+
 export function applyLocalEditorAction(article, data, control) {
   const action = control.dataset.editorAction
   const region = control.closest('[data-rich-region]')?.dataset.richRegion
   if (action === 'add-rich-block') {
-    data.rich[region].push({ type: 'paragraph', inlines: [] })
-    return `rich:${region}:${data.rich[region].length - 1}`
+    const type = control.dataset.richType ?? 'paragraph'
+    const block = type === 'bulleted-list' || type === 'numbered-list'
+      ? { type: 'list', ordered: type === 'numbered-list', items: [{ inlines: [] }] }
+      : { type, inlines: [] }
+    data.rich[region].push(block)
+    const index = data.rich[region].length - 1
+    return block.type === 'list' ? `rich:${region}:${index}:item:0` : `rich:${region}:${index}`
+  }
+  if (action === 'add-list-item') {
+    const index = Number(control.dataset.index)
+    const items = data.rich[region][index].items
+    items.push({ inlines: [] })
+    return `rich:${region}:${index}:item:${items.length - 1}`
+  }
+  if (action === 'remove-list-item') {
+    const index = Number(control.dataset.index)
+    const itemIndex = Number(control.dataset.itemIndex)
+    data.rich[region][index].items.splice(itemIndex, 1)
+    return `rich:${region}:${index}:item:${Math.max(0, itemIndex - 1)}`
   }
   if (action === 'remove-rich-block') {
     const index = Number(control.dataset.index)
@@ -463,32 +550,207 @@ export function applyLocalEditorAction(article, data, control) {
   return null
 }
 
-export function formatRichSelection(control) {
-  const row = control.closest('.rich-block')
-  const editable = row?.querySelector('[data-rich-inline]')
+function activeRange(editable) {
   const selection = globalThis.getSelection()
-  if (!editable || !selection?.rangeCount || !editable.contains(selection.anchorNode)) return false
-  editable.focus()
-  const format = control.dataset.format
+  if (selection?.rangeCount && editable.contains(selection.anchorNode) && editable.contains(selection.focusNode)) {
+    return selection.getRangeAt(0)
+  }
+  const saved = editable.__berryMarkRange
+  return saved && editable.contains(saved.startContainer) && editable.contains(saved.endContainer) ? saved : null
+}
+
+export function rememberRichSelection(editable) {
+  const selection = globalThis.getSelection()
+  if (!editable || !selection?.rangeCount || !editable.contains(selection.anchorNode) || !editable.contains(selection.focusNode)) return null
+  const range = selection.getRangeAt(0).cloneRange()
+  editable.__berryMarkRange = range
+  const article = editable.closest('.block-editor')
+  if (article) article.__activeRichInline = editable
+  return range
+}
+
+function restoreRichRange(editable, range = activeRange(editable)) {
+  if (!range) return null
+  const restored = range.cloneRange()
+  editable.focus({ preventScroll: true })
+  const selection = globalThis.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(restored)
+  rememberRichSelection(editable)
+  return selection.getRangeAt(0)
+}
+
+function linkAncestor(node, editable) {
+  const anchor = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest('a')
+  return anchor && editable.contains(anchor) ? anchor : null
+}
+
+export function prepareRichLink(editable) {
+  let range = rememberRichSelection(editable) ?? activeRange(editable)
+  if (!range) return null
+  const anchor = linkAncestor(range.startContainer, editable)
+  if (anchor) {
+    range = document.createRange()
+    range.selectNodeContents(anchor)
+    const selection = globalThis.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    rememberRichSelection(editable)
+  }
+  return { href: anchor?.getAttribute('href') ?? '', existing: Boolean(anchor), canSubmit: Boolean(anchor || !range.collapsed) }
+}
+
+export function applyRichLink(editable, value, remove = false) {
+  const range = restoreRichRange(editable)
+  if (!range) return false
+  const anchor = linkAncestor(range.startContainer, editable)
+  if (remove) {
+    if (!anchor) return false
+    const selection = globalThis.getSelection()
+    const contents = document.createRange()
+    contents.selectNodeContents(anchor)
+    selection.removeAllRanges()
+    selection.addRange(contents)
+    document.execCommand('unlink', false)
+  } else {
+    const url = new URL(value)
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only absolute HTTP(S) links are supported')
+    if (anchor) anchor.setAttribute('href', url.href)
+    else {
+      if (range.collapsed) return false
+      document.execCommand('createLink', false, url.href)
+    }
+  }
+  rememberRichSelection(editable)
+  return true
+}
+
+export function formatRichInline(editable, format) {
+  const range = restoreRichRange(editable)
+  if (!range) return false
   if (format === 'bold' || format === 'italic') document.execCommand(format, false)
   else if (format === 'code') {
-    const range = selection.getRangeAt(0)
     if (range.collapsed) return false
     const code = document.createElement('code')
     code.append(range.extractContents())
     range.insertNode(code)
-    selection.removeAllRanges()
+    const selection = globalThis.getSelection()
     const next = document.createRange()
     next.selectNodeContents(code)
+    selection.removeAllRanges()
     selection.addRange(next)
-  } else if (format === 'link') {
-    const value = globalThis.prompt('Enter an absolute HTTP(S) link URL. Cancel leaves the text unchanged.')
-    if (value === null) return false
-    const url = new URL(value)
-    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only absolute HTTP(S) links are supported')
-    document.execCommand('createLink', false, url.href)
-  }
+  } else return false
+  rememberRichSelection(editable)
   return true
+}
+
+export function richEditorForControl(control) {
+  const row = control.closest('.rich-block')
+  const editables = [...(row?.querySelectorAll('[data-rich-inline]') ?? [])]
+  return editables.find(item => item === row.closest('.block-editor')?.__activeRichInline) ??
+    (editables.length === 1 ? editables[0] : null)
+}
+
+export function formatRichSelection(control) {
+  const editable = richEditorForControl(control)
+  return editable ? formatRichInline(editable, control.dataset.format) : false
+}
+
+export function updateRichToolbar(editable) {
+  const row = editable?.closest('.rich-block')
+  if (!row) return
+  const range = activeRange(editable)
+  const anchor = range ? linkAncestor(range.startContainer, editable) : null
+  const code = range ? (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement)?.closest('code') : null
+  for (const control of row.querySelectorAll('[data-format]')) {
+    const format = control.dataset.format
+    const active = format === 'bold' || format === 'italic'
+      ? document.queryCommandState(format)
+      : format === 'link' ? Boolean(anchor) : format === 'code' ? Boolean(code && editable.contains(code)) : false
+    control.setAttribute('aria-pressed', String(active))
+  }
+}
+
+function textOffset(editable, container, offset) {
+  const range = document.createRange()
+  range.selectNodeContents(editable)
+  range.setEnd(container, offset)
+  return readInlines(range.cloneContents()).reduce((sum, segment) => sum + segment.text.length, 0)
+}
+
+function sliceInlines(inlines, start, end = Infinity) {
+  const output = []
+  let position = 0
+  for (const segment of inlines) {
+    const segmentEnd = position + segment.text.length
+    const from = Math.max(0, start - position)
+    const to = Math.min(segment.text.length, end - position)
+    if (to > from) output.push({ ...segment, text: segment.text.slice(from, to) })
+    position = segmentEnd
+  }
+  return output
+}
+
+export function richCaretOffset(editable) {
+  const selection = globalThis.getSelection()
+  if (!selection?.rangeCount || !editable.contains(selection.focusNode)) return null
+  return textOffset(editable, selection.focusNode, selection.focusOffset)
+}
+
+export function restoreRichCaret(editable, requestedOffset) {
+  let remaining = Math.max(0, requestedOffset)
+  let point = null
+  function visit(node) {
+    if (point) return
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (remaining <= node.data.length) point = { container: node, offset: remaining }
+      else remaining -= node.data.length
+      return
+    }
+    if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') {
+      if (remaining === 0) point = { container: node.parentNode, offset: [...node.parentNode.childNodes].indexOf(node) }
+      else remaining -= 1
+      return
+    }
+    for (const child of node.childNodes) {
+      visit(child)
+      if (point) return
+    }
+  }
+  visit(editable)
+  if (!point) point = { container: editable, offset: editable.childNodes.length }
+  const range = document.createRange()
+  range.setStart(point.container, point.offset)
+  range.collapse(true)
+  const selection = globalThis.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+  rememberRichSelection(editable)
+}
+
+export function splitRichAtSelection(article, data, editable) {
+  const selection = globalThis.getSelection()
+  if (!selection?.rangeCount || !editable.contains(selection.anchorNode) || !editable.contains(selection.focusNode)) return null
+  const range = selection.getRangeAt(0)
+  const row = editable.closest('.rich-block')
+  const region = editable.closest('[data-rich-region]').dataset.richRegion
+  const index = Number(row.dataset.richBlockIndex)
+  captureEditorData(article, data)
+  const block = data.rich[region][index]
+  const start = textOffset(editable, range.startContainer, range.startOffset)
+  const end = textOffset(editable, range.endContainer, range.endOffset)
+  if (block.type === 'list') {
+    const itemIndex = Number(editable.dataset.listItemIndex)
+    const item = block.items[itemIndex]
+    const right = sliceInlines(item.inlines, end)
+    item.inlines = sliceInlines(item.inlines, 0, start)
+    block.items.splice(itemIndex + 1, 0, { inlines: right })
+    return `rich:${region}:${index}:item:${itemIndex + 1}`
+  }
+  const right = sliceInlines(block.inlines, end)
+  block.inlines = sliceInlines(block.inlines, 0, start)
+  data.rich[region].splice(index + 1, 0, { type: 'paragraph', inlines: right })
+  return `rich:${region}:${index + 1}`
 }
 
 function assignNestedFocusKeys(article) {

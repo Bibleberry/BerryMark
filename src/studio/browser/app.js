@@ -2,10 +2,20 @@ import { studioApi } from './api-client.js'
 import { renderBlocks } from './block-view.js'
 import {
   applyLocalEditorAction,
+  applyRichLink,
   captureEditorData,
+  changeRichBlockType,
   createEditorData,
+  formatRichInline,
   formatRichSelection,
-  renderBlockEditors
+  prepareRichLink,
+  rememberRichSelection,
+  renderBlockEditors,
+  restoreRichCaret,
+  richCaretOffset,
+  richEditorForControl,
+  splitRichAtSelection,
+  updateRichToolbar
 } from './block-editor.js'
 import { BLOCK_TYPES, buildBlockOperations, creationSpec } from './block-operations.js'
 import { fileAccess, isPickerCancellation, meaningfulFileError } from './files.js'
@@ -28,7 +38,8 @@ const state = {
   focusAfterRender: null,
   busy: false,
   screenDialogMode: null,
-  saveDialog: null
+  saveDialog: null,
+  linkDialog: null
 }
 
 function isDirty() {
@@ -55,7 +66,12 @@ function currentFocusToken() {
   const active = document.activeElement
   if (!active || active === document.body) return null
   if (active.id) return { id: active.id }
-  if (active.dataset.focusKey) return { focusKey: active.dataset.focusKey }
+  if (active.dataset.focusKey) {
+    return {
+      focusKey: active.dataset.focusKey,
+      ...(active.matches('[data-rich-inline]') ? { richOffset: richCaretOffset(active) } : {})
+    }
+  }
   return null
 }
 
@@ -63,6 +79,7 @@ function restoreFocus(token) {
   if (!token) return
   const target = token.id ? byId(token.id) : [...document.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === token.focusKey)
   target?.focus({ preventScroll: true })
+  if (target?.matches('[data-rich-inline]')) restoreRichCaret(target, token.richOffset ?? 0)
 }
 
 function showNotice(message, kind = 'info') {
@@ -922,6 +939,48 @@ async function runPreflight() {
   })
 }
 
+function openRichLinkDialog(editable) {
+  const context = editable ? prepareRichLink(editable) : null
+  if (!context) {
+    showNotice('Place the cursor in a link or select text inside the rich-text block first.', 'error')
+    return
+  }
+  if (!context.canSubmit) {
+    showNotice('Select text to create a link, or place the cursor inside an existing link to edit it.', 'error')
+    return
+  }
+  state.linkDialog = { editable }
+  byId('link-dialog-title').textContent = context.existing ? 'Edit hyperlink' : 'Create hyperlink'
+  byId('link-url').value = context.href
+  byId('link-selection-note').textContent = context.existing
+    ? 'This existing link can be updated or removed. Its text is selected for editing.'
+    : 'The selected text will become the link label.'
+  byId('remove-link-button').hidden = !context.existing
+  byId('link-dialog').showModal()
+  byId('link-url').focus()
+  byId('link-url').select()
+}
+
+function finishRichLink(remove = false) {
+  const editable = state.linkDialog?.editable
+  if (!editable) return
+  const value = byId('link-url').value.trim()
+  if (!remove && !value) return
+  byId('link-dialog').close()
+  state.linkDialog = null
+  const article = editable.closest('.block-editor')
+  try {
+    if (!applyRichLink(editable, value, remove)) {
+      showNotice('Select link text or place the cursor inside an existing link. No formatting changed.', 'error')
+      return
+    }
+    updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
+    updateRichToolbar(editable)
+  } catch (error) {
+    showNotice(error.message, 'error')
+  }
+}
+
 byId('new-button').addEventListener('click', openNewDialog)
 byId('welcome-new').addEventListener('click', openNewDialog)
 byId('open-button').addEventListener('click', openDocument)
@@ -945,6 +1004,11 @@ byId('edit-screen-button').addEventListener('click', () => openScreenDialog('edi
 byId('add-block-button').addEventListener('click', openAddBlockDialog)
 byId('empty-add-block').addEventListener('click', openAddBlockDialog)
 byId('block-form').addEventListener('submit', submitBlock)
+byId('link-form').addEventListener('submit', event => {
+  event.preventDefault()
+  finishRichLink(false)
+})
+byId('remove-link-button').addEventListener('click', () => finishRichLink(true))
 byId('block-type').addEventListener('change', () => {
   byId('block-type-description').textContent = BLOCK_TYPES.find(([type]) => type === byId('block-type').value)?.[2] ?? ''
 })
@@ -976,8 +1040,12 @@ byId('block-list').addEventListener('click', async event => {
   if (action === 'rebase-draft') return rebaseBlockDraft(id)
   if (action === 'rich-format') {
     try {
-      if (formatRichSelection(control)) updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
-      else showNotice('Select text inside the rich-text block before applying formatting.')
+      if (control.dataset.format === 'link') {
+        openRichLinkDialog(richEditorForControl(control))
+      } else if (formatRichSelection(control)) {
+        updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
+        updateRichToolbar(richEditorForControl(control))
+      } else showNotice('Select text inside the rich-text block before applying formatting. Bold and italic also apply at the cursor for subsequent typing.')
     } catch (error) {
       showNotice(error.message, 'error')
     }
@@ -1009,17 +1077,63 @@ byId('block-list').addEventListener('change', event => {
     updateDraftIndicators(article, captureBlockDraft(article))
   }
   if (event.target.matches('[data-rich-block-type]')) {
-    updateDraftIndicators(article, captureBlockDraft(article))
-    const inline = event.target.closest('.rich-block').querySelector('[data-rich-inline]')
-    inline.classList.toggle('rich-heading-2', event.target.value === 'heading2')
-    inline.classList.toggle('rich-heading-3', event.target.value === 'heading3')
+    const draft = captureBlockDraft(article, { force: true })
+    const row = event.target.closest('.rich-block')
+    const region = event.target.closest('[data-rich-region]').dataset.richRegion
+    state.focusAfterRender = changeRichBlockType(draft.data, region, Number(row.dataset.richBlockIndex), event.target.value)
+    draft.dirty = true
+    render()
+  }
+})
+byId('block-list').addEventListener('mousedown', event => {
+  const format = event.target.closest('[data-editor-action="rich-format"]')
+  if (format) event.preventDefault()
+})
+byId('block-list').addEventListener('keyup', event => {
+  const editable = event.target.closest('[data-rich-inline]')
+  if (editable) {
+    rememberRichSelection(editable)
+    updateRichToolbar(editable)
+  }
+})
+byId('block-list').addEventListener('mouseup', event => {
+  const editable = event.target.closest('[data-rich-inline]')
+  if (editable) {
+    rememberRichSelection(editable)
+    updateRichToolbar(editable)
+  }
+})
+byId('block-list').addEventListener('keydown', event => {
+  const editable = event.target.closest('[data-rich-inline]')
+  if (editable && event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault()
+    const article = editable.closest('.block-editor')
+    const draft = captureBlockDraft(article, { force: true })
+    const focus = splitRichAtSelection(article, draft.data, editable)
+    if (focus) {
+      draft.dirty = true
+      state.focusAfterRender = focus
+      render()
+    }
+    return
+  }
+  const toolbar = event.target.closest('.rich-block-controls')
+  if (toolbar && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+    const controls = [...toolbar.querySelectorAll('button:not(:disabled), select:not(:disabled)')]
+    const current = controls.indexOf(event.target)
+    if (current < 0) return
+    event.preventDefault()
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1
+      : (current + (event.key === 'ArrowRight' ? 1 : -1) + controls.length) % controls.length
+    controls[next]?.focus()
   }
 })
 byId('block-list').addEventListener('paste', event => {
   if (!event.target.closest('[data-rich-inline]')) return
   event.preventDefault()
-  const text = event.clipboardData?.getData('text/plain') ?? ''
+  const text = (event.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n')
   document.execCommand('insertText', false, text)
+  rememberRichSelection(event.target.closest('[data-rich-inline]'))
 })
 byId('dismiss-notice').addEventListener('click', clearNotice)
 for (const button of document.querySelectorAll('[data-close-dialog]')) {
@@ -1031,10 +1145,28 @@ globalThis.addEventListener('beforeunload', event => {
   event.preventDefault()
   event.returnValue = ''
 })
+document.addEventListener('selectionchange', () => {
+  const selection = globalThis.getSelection()
+  const node = selection?.anchorNode
+  const editable = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest?.('[data-rich-inline]')
+  if (editable) {
+    rememberRichSelection(editable)
+    updateRichToolbar(editable)
+  }
+})
 globalThis.addEventListener('keydown', event => {
   if (!(event.ctrlKey || event.metaKey)) return
   const key = event.key.toLowerCase()
-  if (key === 's') {
+  const editable = event.target.closest?.('[data-rich-inline]')
+  if (editable && ['b', 'i', 'k'].includes(key)) {
+    event.preventDefault()
+    if (key === 'k') openRichLinkDialog(editable)
+    else if (formatRichInline(editable, key === 'b' ? 'bold' : 'italic')) {
+      const article = editable.closest('.block-editor')
+      updateDraftIndicators(article, captureBlockDraft(article, { force: true }))
+      updateRichToolbar(editable)
+    }
+  } else if (key === 's') {
     event.preventDefault()
     saveDocument(event.shiftKey)
   } else if (key === 'o') {

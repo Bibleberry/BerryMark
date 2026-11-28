@@ -235,12 +235,17 @@ test('rich-text application is server-serialized, digest-bound, no-op aware, and
     assert.equal(invalid.status, 422)
     assert.equal(invalid.body.error.code, 'BM_STUDIO_RICH_TEXT_INVALID')
 
-    const unsupported = await operation(request, edited, 'richText.update', {
-      id: 'compiler-rich-teaching', expectedTargetDigest: edited.targets['compiler-rich-teaching'], model
+    const withUnsupported = await apply(request, edited, 'block.add', {
+      screenId: 'compiler-fixture-screen',
+      spec: { type: 'CB1', idHint: 'Unsupported rich draft', body: '```\ncode fence\n```' }
+    })
+    const unsupportedId = withUnsupported.result
+    assert.equal(withUnsupported.richText[`${unsupportedId}:body`].editable, false)
+    const unsupported = await operation(request, withUnsupported, 'richText.update', {
+      id: unsupportedId, expectedTargetDigest: withUnsupported.targets[unsupportedId], model
     })
     assert.equal(unsupported.status, 409)
     assert.equal(unsupported.body.error.code, 'BM_STUDIO_RICH_REGION_UNSUPPORTED')
-    assert.equal(edited.richText['compiler-rich-teaching:body'].editable, false)
   })
 })
 

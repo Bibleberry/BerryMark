@@ -243,6 +243,26 @@
     </form>
   </dialog>
 
+  <dialog id="link-dialog" class="studio-dialog" aria-labelledby="link-dialog-title" aria-describedby="link-dialog-description">
+    <form method="dialog" id="link-form">
+      <div class="dialog-heading">
+        <p class="panel-kicker">Rich text</p>
+        <h2 id="link-dialog-title">Edit hyperlink</h2>
+      </div>
+      <p id="link-dialog-description">Use an absolute HTTP(S) address. The selected manuscript text remains unchanged until you apply this link and then Apply the Content Block.</p>
+      <div class="field-group">
+        <label for="link-url">Link URL</label>
+        <input id="link-url" type="url" required autocomplete="off" spellcheck="false" placeholder="https://example.com/resource">
+      </div>
+      <p class="form-note" id="link-selection-note"></p>
+      <div class="dialog-actions">
+        <button type="button" class="button button-quiet" id="remove-link-button" hidden>Remove link</button>
+        <button type="button" class="button button-quiet" data-close-dialog="link-dialog">Cancel</button>
+        <button type="submit" class="button button-primary" id="apply-link-button" value="apply">Apply link</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="save-dialog" class="studio-dialog" aria-labelledby="save-dialog-title">
     <form method="dialog" id="save-form">
       <div class="dialog-heading">

@@ -50,6 +50,22 @@ export function projectEditorRichText(source) {
         blocks.push({ type: 'paragraph', inlines: inlineProjection(token.tokens) })
       } else if (token.type === 'heading' && [2, 3].includes(token.depth)) {
         blocks.push({ type: 'heading', level: token.depth, inlines: inlineProjection(token.tokens) })
+      } else if (token.type === 'blockquote') {
+        if (token.tokens.length !== 1 || token.tokens[0].type !== 'paragraph') {
+          throw new Error('Only single-paragraph block quotations are editable')
+        }
+        blocks.push({ type: 'blockquote', inlines: inlineProjection(token.tokens[0].tokens) })
+      } else if (token.type === 'list') {
+        if (token.loose || (token.ordered && token.start !== 1)) {
+          throw new Error('Loose, nested, or non-1-starting lists require source-preserving manual review')
+        }
+        const items = token.items.map(item => {
+          if (item.task || item.loose || item.tokens.length !== 1 || !['text', 'paragraph'].includes(item.tokens[0].type)) {
+            throw new Error('Task, loose, nested, and multi-block list items are not editable')
+          }
+          return { inlines: inlineProjection(item.tokens[0].tokens) }
+        })
+        blocks.push({ type: 'list', ordered: token.ordered, items })
       } else {
         throw new Error(`Unsupported rich-text block: ${token.type}`)
       }
@@ -120,17 +136,31 @@ function serializeInline(segment) {
   return prefix + text + suffix
 }
 
+function serializeInlines(inlines) {
+  if (!Array.isArray(inlines)) throw new Error('Each rich-text block or list item must contain inline segments')
+  return inlines.map(serializeInline).join('')
+}
+
 export function serializeEditorRichText(model) {
   assertModel(model)
   const output = []
   for (const block of model.blocks) {
-    if (!block || typeof block !== 'object' || Array.isArray(block) || !Array.isArray(block.inlines)) {
-      throw new Error('Each rich-text block must contain inline segments')
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      throw new Error('Each rich-text block must be an object')
     }
-    const text = block.inlines.map(serializeInline).join('')
-    if (block.type === 'paragraph') output.push(text)
-    else if (block.type === 'heading' && [2, 3].includes(block.level)) output.push(`${'#'.repeat(block.level)} ${text}`)
-    else throw new Error('Rich-text blocks must be paragraphs or level 2/3 headings')
+    if (block.type === 'paragraph') output.push(serializeInlines(block.inlines))
+    else if (block.type === 'blockquote') output.push(`> ${serializeInlines(block.inlines).replace(/\n/g, '\n> ')}`)
+    else if (block.type === 'heading' && [2, 3].includes(block.level)) output.push(`${'#'.repeat(block.level)} ${serializeInlines(block.inlines)}`)
+    else if (block.type === 'list') {
+      if (typeof block.ordered !== 'boolean' || !Array.isArray(block.items) || block.items.length > 10000) {
+        throw new Error('Rich-text lists must have an ordered flag and a bounded items array')
+      }
+      output.push(block.items.map((item, index) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Each rich-text list item must be an object')
+        const marker = block.ordered ? `${index + 1}.` : '-'
+        return `${marker} ${serializeInlines(item.inlines).replace(/\n/g, '\n  ')}`
+      }).join('\n'))
+    } else throw new Error('Rich-text blocks must be paragraphs, level 2/3 headings, block quotations, or lists')
   }
   return output.join('\n\n').replace(/\n{3,}/g, '\n\n')
 }

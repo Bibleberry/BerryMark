@@ -67,6 +67,28 @@ async function fillPath(scope, path, value) {
   await scope.locator(`[data-path="${path}"]`).fill(value)
 }
 
+async function selectInlineText(scope, text) {
+  await scope.evaluate((node, wanted) => {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    let current
+    while ((current = walker.nextNode())) {
+      const start = current.data.indexOf(wanted)
+      if (start < 0) continue
+      const range = document.createRange()
+      range.setStart(current, start)
+      range.setEnd(current, start + wanted.length)
+      const selection = globalThis.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      node.focus()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      return
+    }
+    throw new Error(`Text not found: ${wanted}`)
+  }, text)
+}
+
 async function saveAs(page, manuscriptName, reviewName) {
   await page.evaluate(({ manuscriptName, reviewName }) => {
     globalThis.__berryMarkTestFiles.nextSave(manuscriptName, reviewName)
@@ -187,8 +209,9 @@ test('constructs, populates, formats, reorders, removes nested items, and saves 
 
 test('compilation preflight is separate from validation and exact history preserves unapplied drafts and save cancellation', async ({ page }) => {
   await openFixture(page)
-  await expect(page.locator('[data-block-id="compiler-rich-teaching"] .rich-readonly')).toBeVisible()
-  await expect(page.locator('[data-block-id="compiler-rich-teaching"] [contenteditable="true"]')).toHaveCount(0)
+  await expect(page.locator('[data-block-id="compiler-rich-teaching"] .rich-readonly')).toHaveCount(0)
+  await expect(page.locator('[data-block-id="compiler-rich-teaching"] [data-rich-list]')).toHaveCount(2)
+  await expect(page.locator('[data-block-id="compiler-rich-teaching"] [contenteditable="true"]').first()).toBeVisible()
 
   const statement = page.locator('[data-block-id="compiler-statement"]')
   await fillPath(statement, 'fields.Text', 'Graphical statement update')
@@ -267,4 +290,87 @@ test('diagnostic links focus their target and block remove/cross-screen move pre
   page.once('dialog', dialog => dialog.accept())
   await page.locator(`[data-block-id="${id}"] [data-editor-action="block-remove"]`).click()
   await expect(page.locator(`[data-block-id="${id}"]`)).toHaveCount(0)
+})
+
+
+test('sustained rich authoring supports shortcuts, links, structural Enter, safe paste, and exact saved output', async ({ page }) => {
+  await createDocument(page)
+  const teaching = await addBlock(page, 'CB1')
+  const first = teaching.locator('[data-rich-inline]').first()
+  await first.fill('Grace trains steady practice')
+  await selectInlineText(first, 'Grace')
+  await first.press('Control+b')
+  await expect(first.locator('strong,b')).toHaveText('Grace')
+  await selectInlineText(first, 'trains')
+  await first.press('Control+k')
+  await expect(page.locator('#link-dialog')).toBeVisible()
+  await page.locator('#link-url').fill('https://example.com/formation')
+  await page.locator('#apply-link-button').click()
+  await expect(first.locator('a')).toHaveAttribute('href', 'https://example.com/formation')
+
+  await first.locator('a').evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    range.collapse(false)
+    const selection = globalThis.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await first.press('Control+k')
+  await page.locator('#link-url').fill('https://example.com/updated')
+  await page.locator('#apply-link-button').click()
+  await expect(first.locator('a')).toHaveAttribute('href', 'https://example.com/updated')
+
+  await first.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    range.collapse(false)
+    const selection = globalThis.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await first.press('Enter')
+  await expect(teaching.locator('.rich-block')).toHaveCount(2)
+  const second = teaching.locator('[data-rich-inline]').nth(1)
+  await expect(second).toBeFocused()
+  await second.fill('Second paragraph')
+  await teaching.locator('[data-rich-block-type]').nth(1).selectOption('blockquote')
+  await expect(teaching.locator('.rich-quote')).toHaveText('Second paragraph')
+
+  await teaching.locator('[data-rich-block-type]').first().selectOption('bulleted-list')
+  const firstItem = teaching.locator('[data-list-item-index="0"]')
+  await expect(firstItem.locator('strong,b')).toHaveText('Grace')
+  await expect(firstItem.locator('a')).toHaveAttribute('href', 'https://example.com/updated')
+  await firstItem.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    range.collapse(false)
+    const selection = globalThis.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await firstItem.press('Enter')
+  await expect(teaching.locator('[data-list-item-index]')).toHaveCount(2)
+  const secondItem = teaching.locator('[data-list-item-index="1"]')
+  await expect(secondItem).toBeFocused()
+  await secondItem.fill('Remain attentive')
+
+  const quote = teaching.locator('.rich-quote')
+  await quote.fill('')
+  await quote.focus()
+  await quote.evaluate(node => {
+    const transfer = new DataTransfer()
+    transfer.setData('text/plain', 'Faithful <strong>plain text</strong>\r\nwith a new line')
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+  })
+  await expect(quote).toContainText('Faithful <strong>plain text</strong>')
+  await expect(quote.locator('strong')).toHaveCount(0)
+
+  await applyBlock(page, teaching)
+  await expect(teaching).not.toHaveAttribute('data-draft', 'true')
+  await saveAs(page, 'rich-authoring.berry.md', 'rich-authoring.berry.md.review.json')
+  const source = await page.evaluate(() => globalThis.__berryMarkTestFiles.text('rich-authoring.berry.md'))
+  expect(source).toContain('- **Grace** [trains](https://example.com/updated) steady practice')
+  expect(source).toContain('- Remain attentive')
+  expect(source).toContain('> Faithful \\<strong\\>plain text\\</strong\\>  \n> with a new line')
 })

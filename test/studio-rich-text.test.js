@@ -54,10 +54,28 @@ test('links and inline code are serialized without corrupting URL characters or 
   assert.deepEqual(projectEditorRichText(source), { editable: true, blocks: model.blocks })
 })
 
+test('approved block quotations and flat lists project, edit, and round-trip without a second serializer', () => {
+  const source = '> A **faithful** quotation\n> with a second line\n\n- First item\n- Second *emphasized* item\n\n1. Observe\n2. Respond with `code`'
+  const projected = projectEditorRichText(source)
+  assert.equal(projected.editable, true, projected.reason)
+  assert.deepEqual(projected.blocks.map(block => block.type), ['blockquote', 'list', 'list'])
+  assert.equal(projected.blocks[1].ordered, false)
+  assert.equal(projected.blocks[2].ordered, true)
+  assert.equal(projected.blocks[1].items.length, 2)
+  projected.blocks[1].items[1].inlines[1].link = 'https://example.com/study'
+  const serialized = serializeEditorRichText(projected)
+  assert.ok(serialized.includes('> A **faithful** quotation'))
+  assert.ok(serialized.includes('- Second [*emphasized*](https://example.com/study) item'))
+  assert.ok(serialized.includes('2. Respond with `code`'))
+  assert.deepEqual(projectEditorRichText(serialized), projected)
+})
+
 test('unsupported or ambiguous source is explicitly read-only instead of normalized', () => {
   for (const source of [
-    '- list item',
-    '> quotation',
+    '- parent\n  - nested child',
+    '- [ ] task item',
+    '3. starts at three',
+    '> first paragraph\n>\n> second paragraph',
     '```\ncode fence\n```',
     '<div>HTML</div>',
     '<!-- editorial comment -->\nparagraph',
@@ -79,6 +97,10 @@ test('malformed graphical models and unsafe links are rejected', () => {
     { blocks: [null] },
     { blocks: [{ type: 'quote', inlines: [] }] },
     { blocks: [{ type: 'heading', level: 1, inlines: [] }] },
+    { blocks: [{ type: 'list', ordered: 'no', items: [] }] },
+    { blocks: [{ type: 'list', ordered: false, items: {} }] },
+    { blocks: [{ type: 'list', ordered: false, items: [null] }] },
+    { blocks: [{ type: 'list', ordered: false, items: [{}] }] },
     { blocks: [{ type: 'paragraph', inlines: [{ text: 42 }] }] },
     { blocks: [{ type: 'paragraph', inlines: [{ text: 'bad', bold: 'yes' }] }] },
     { blocks: [{ type: 'paragraph', inlines: [{ text: 'bad', code: true, bold: true }] }] },
