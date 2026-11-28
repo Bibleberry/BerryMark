@@ -12,7 +12,7 @@
 - Accepted Build 03 baseline on main: `f66f325d54ebf9e9656c3c6b8943c7b7fb95fd89` ([PR #27](https://github.com/Bibleberry/BerryMark/pull/27), [passing post-merge CI](https://github.com/Bibleberry/BerryMark/actions/runs/46190483471)).
 - Accepted Build 02 merge and first parent of that baseline: `255cc53c08e38f77564792db9cce9e537d20f0a9`.
 - Accepted Build 03 corrective commit and second parent of that baseline: `984d807deb875e8dc8816db23dbfce48663d6352`. Its parent is the original Build 03 prerequisite above.
-- Tested integration checkpoint: `3b983e359fe143d7675c6668c8f6331d79a44c85`. Its first parent is the original Build 04 delivery and its second parent is accepted main. The subsequent handoff commit changes this document only. The Draft PR identifies the delivered branch tip.
+- Tested integration checkpoint: `3b983e359fe143d7675c6668c8f6331d79a44c85`. Its first parent is the original Build 04 delivery and its second parent is accepted main. The subsequent handoff commit changes this document only. PR #28 tracks the reviewed integration and the focus-restoration correction.
 
 Kimi's original delivery was local. The two-parent integration merge preserves the original commits and brings in the accepted corrective commit through main. General Administration owns independent technical review of Build 04. Aaron retains merge authorization.
 
@@ -122,6 +122,14 @@ The complete suites ran from the clean merge checkpoint above on Arch Linux with
 | Diff and ancestry | `git diff --check` passed. Both parent identities and the accepted corrective ancestry were verified. |
 
 The Chromium suite uses a real loopback Studio server and emulated picker handles. Node separately exercises real temporary files and recovery. The headless Arch run adds automated platform evidence. Interactive target-platform qualification remains open.
+
+## Focus restoration correction
+
+General Administration identified a focus collision while reviewing `338add7468d9d52656c2d59fc54a50b4c155f91c`. The Chromium regression on that revision split a paragraph in the second CB1, then failed because the new paragraph was inactive. Both teaching blocks used the same local focus key.
+
+Every Content Block focus request now resolves its semantic block ID before looking up the local control. Rich-text keys identify the region, paragraph or list, and list item. Nested field and presence keys include the applied nested ID or stable draft key. Browser field selections and rich-text caret offsets are restored on the resolved control. Diagnostic targets use the same block scope.
+
+The new Chromium regression covers structural Enter and subsequent typing in the second CB1 paragraph and list item, block-type changes, local removal, focus and caret across a preflight rerender, a repeated nested Scripture field, draft retention, Apply, and exact saved manuscript bytes. The three rich-text round-trip limitations below are deferred to Build 05 evaluation. [Correction verification](studio-build-04-verification.md#focus-restoration-correction)
 
 ## Recovery artifacts
 

@@ -34,12 +34,12 @@ async function createDocument(page) {
   await expect(page.locator('#screen-heading')).toHaveText('All graphical blocks')
 }
 
-async function openFixture(page) {
+async function openFixture(page, source = fixtureSource) {
   await page.evaluate(source => {
     const files = globalThis.__berryMarkTestFiles
     files.set('working.berry.md', source)
     files.nextOpen(['working.berry.md'])
-  }, fixtureSource)
+  }, source)
   await page.locator('#open-button').click()
   await expect(page.locator('#document-name')).toHaveText('working.berry.md')
 }
@@ -205,6 +205,75 @@ test('constructs, populates, formats, reorders, removes nested items, and saves 
   expect(source).toContain('Title: First card')
   expect(source).not.toContain('Title: Second card')
   expect(source.indexOf('Label: Reflect')).toBeLessThan(source.indexOf('Label: Pray'))
+})
+
+test('restores focus and caret in the second teaching block and repeated fields', async ({ page }) => {
+  const originalTeaching = '[[CB1 id=focus-second-teaching]]\nSecond start / second end\n[[/CB1]]'
+  const source = fixtureSource.replace('[[CB2 id=compiler-scripture]]', `${originalTeaching}\n\n[[CB2 id=compiler-scripture]]`)
+  await openFixture(page, source)
+  const teachings = page.locator('.block-editor[data-block-type="CB1"]')
+  await expect(teachings).toHaveCount(2)
+  const second = teachings.nth(1)
+  const paragraphs = second.locator('[data-rich-inline]')
+  await selectInlineText(paragraphs.first(), ' / ')
+  await page.keyboard.press('Enter')
+  await expect(paragraphs).toHaveCount(2)
+  await expect(paragraphs.nth(1)).toBeFocused()
+  await page.keyboard.insertText('Continued: ')
+  await expect(paragraphs.nth(1)).toHaveText('Continued: second end')
+  const paragraphType = second.locator('[data-rich-block-type]').nth(1)
+  await paragraphType.selectOption('blockquote')
+  await expect(second.locator('.rich-quote')).toBeFocused()
+  await paragraphType.selectOption('paragraph')
+  await expect(paragraphs.nth(1)).toBeFocused()
+
+  await second.getByRole('button', { name: 'Add bulleted list' }).click()
+  const listItems = second.locator('[data-list-item-index]')
+  await expect(listItems.first()).toBeFocused()
+  await page.keyboard.insertText('First / follow-up')
+  await selectInlineText(listItems.first(), ' / ')
+  await page.keyboard.press('Enter')
+  await expect(listItems.nth(1)).toBeFocused()
+  await page.keyboard.insertText('Second ')
+  await expect(listItems.nth(1)).toHaveText('Second follow-up')
+  await second.getByRole('button', { name: 'Add paragraph' }).click()
+  await second.getByRole('button', { name: 'Remove Teaching rich text block 4' }).click()
+  await expect(listItems.first()).toBeFocused()
+
+  // Trigger the same busy rerender as the preflight button while leaving the editor focused.
+  const preflight = page.locator('#preflight-button')
+  await selectInlineText(paragraphs.nth(1), 'Continued:')
+  await page.keyboard.press('ArrowRight')
+  await preflight.evaluate(node => node.click())
+  await expect(paragraphs.nth(1)).toBeFocused()
+  expect(await paragraphs.nth(1).evaluate(() => globalThis.getSelection().focusOffset)).toBe('Continued:'.length)
+
+  const translation = page.locator('[data-nested-id="compiler-study-provided"] [data-path="fields.Translation"]')
+  await translation.evaluate(node => {
+    node.focus()
+    node.setSelectionRange(2, 2)
+  })
+  await preflight.evaluate(node => node.click())
+  await expect(page.locator('#preflight-status')).toContainText('Compilation succeeded')
+  await expect(translation).toBeFocused()
+  expect(await translation.evaluate(node => node.selectionStart)).toBe(2)
+  await expect(second).toHaveAttribute('data-draft', 'true')
+  await expect(page.locator('#screen-heading')).toHaveText('BM-TEST all Content Blocks')
+
+  await applyBlock(page, second)
+  await expect(second).not.toHaveAttribute('data-draft', 'true')
+  await saveAs(page, 'focus.berry.md', 'focus.berry.md.review.json')
+  const saved = await page.evaluate(() => globalThis.__berryMarkTestFiles.text('focus.berry.md'))
+  expect(saved).toBe(source.replace(originalTeaching, [
+    '[[CB1 id=focus-second-teaching]]',
+    'Second start',
+    '',
+    'Continued: second end',
+    '',
+    '- First',
+    '- Second follow-up',
+    '[[/CB1]]'
+  ].join('\n')))
 })
 
 test('compilation preflight is separate from validation and exact history preserves unapplied drafts and save cancellation', async ({ page }) => {

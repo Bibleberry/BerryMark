@@ -50,7 +50,7 @@ function field(label, path, value, {
   if (optional) {
     presence = element('select', {
       className: 'field-presence',
-      dataset: { pathState: path },
+      dataset: { pathState: path, focusKey: `presence:${focusKey}` },
       attributes: { 'aria-label': `${label} value state` }
     })
     presence.append(
@@ -245,7 +245,7 @@ function nestedCollection(block, data, key, kind, label, disabled) {
   const heading = element('div', { className: 'nested-editor-heading' })
   heading.append(
     element('h3', { className: 'editor-subheading', text: `${label} · ${data[key].length}` }),
-    button(`Add ${kind.toLowerCase()}`, 'add-nested', { dataset: { collection: key, kind }, disabled })
+    button(`Add ${kind.toLowerCase()}`, 'add-nested', { dataset: { collection: key, kind, focusKey: `collection:${key}` }, disabled })
   )
   wrapper.append(heading)
   if (!data[key].length) wrapper.append(element('p', { className: 'form-note', text: `No ${label.toLowerCase()} supplied.` }))
@@ -304,7 +304,7 @@ function comparisonSection(block, data, section, disabled) {
     return wrapper
   }
   wrapper.append(
-    field('Title', 'title', value.title ?? '', { disabled }),
+    field('Title', 'title', value.title ?? '', { disabled, focusKey: `section:${section}:title` }),
     richRegion(block, data, section, `${section} rich body`, disabled)
   )
   return wrapper
@@ -520,7 +520,10 @@ export function applyLocalEditorAction(article, data, control) {
   if (action === 'remove-rich-block') {
     const index = Number(control.dataset.index)
     data.rich[region].splice(index, 1)
-    return `rich:${region}:${Math.max(0, index - 1)}`
+    const destination = Math.max(0, index - 1)
+    return data.rich[region][destination].type === 'list'
+      ? `rich:${region}:${destination}:item:0`
+      : `rich:${region}:${destination}`
   }
   if (action === 'add-nested') {
     const collection = control.dataset.collection
@@ -553,7 +556,7 @@ export function applyLocalEditorAction(article, data, control) {
     const section = control.dataset.section
     data[section] = null
     delete data.rich[section]
-    return `block:${data.id}:apply`
+    return 'apply'
   }
   return null
 }
@@ -763,13 +766,12 @@ export function splitRichAtSelection(article, data, editable) {
 
 function assignNestedFocusKeys(article) {
   for (const nested of article.querySelectorAll('[data-nested-key]')) {
-    const key = nested.dataset.nestedKey
+    const prefix = `nested:${nested.dataset.nestedKey}`
+    for (const control of nested.querySelectorAll('[data-focus-key]')) {
+      control.dataset.focusKey = `${prefix}:${control.dataset.focusKey}`
+    }
     const first = nested.querySelector('[data-path]')
-    if (first) first.dataset.focusKey = `nested:${key}:first`
-  }
-  for (const section of article.querySelectorAll('[data-section]')) {
-    const title = section.querySelector('[data-path="title"]')
-    if (title) title.dataset.focusKey = `section:${section.dataset.section}:title`
+    if (first) first.dataset.focusKey = `${prefix}:first`
   }
 }
 
@@ -783,7 +785,7 @@ function renderConflictChoices(article, draft, disabled) {
   draft.rebaseConflicts.forEach((conflict, index) => {
     const group = element('fieldset', {
       className: 'draft-conflict',
-      dataset: index === 0 ? { focusKey: `block:${draft.data.id}:conflict` } : {},
+      dataset: index === 0 ? { focusKey: 'conflict' } : {},
       attributes: { tabindex: '-1' }
     })
     group.append(element('legend', { text: conflict.label }))
@@ -823,7 +825,7 @@ export function renderBlockEditors(container, screen, {
     const disabled = busy || !studioDocument.editable
     const article = element('article', {
       className: 'content-block block-editor',
-      dataset: { blockType: block.type, blockId: block.id ?? '', focusKey: `block:${block.id}` },
+      dataset: { blockType: block.type, blockId: block.id ?? '', focusKey: 'block' },
       attributes: { tabindex: '-1', 'aria-labelledby': `heading-${block.id}` }
     })
     const heading = element('div', { className: 'block-heading' })
@@ -855,7 +857,7 @@ export function renderBlockEditors(container, screen, {
     if (studioDocument.screens.length > 1) {
       const mover = element('div', { className: 'block-screen-mover' })
       const select = element('select', {
-        dataset: { blockAction: 'move-to-screen', focusKey: `block:${block.id}:screen` },
+        dataset: { blockAction: 'move-to-screen', focusKey: 'screen' },
         attributes: { 'aria-label': `Move ${BLOCK_NAMES[block.type]} to screen` }
       })
       for (const destination of studioDocument.screens) {
@@ -874,7 +876,7 @@ export function renderBlockEditors(container, screen, {
     const applyRow = element('div', { className: 'block-apply-row' })
     const apply = button('Apply block changes', 'apply-block', {
       className: 'button button-secondary',
-      dataset: { focusKey: `block:${block.id}:apply` },
+      dataset: { focusKey: 'apply' },
       disabled: disabled || Boolean(draft?.conflict)
     })
     applyRow.append(apply)

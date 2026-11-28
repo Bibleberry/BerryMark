@@ -124,6 +124,16 @@ The captures were generated from the real local application using the synthetic 
 - Manuscript and companion writes remain recoverable but are not atomic as a pair. Source-only reopening cannot reconstruct earlier stale-approval history.
 - Sessions remain single-user, in-memory, and per server process. No collaboration, hosting, external service, AI authoring, Sanity synchronization, or publication workflow was added.
 
-## Delivery boundary
+## Original delivery boundary
 
 This was local implementation and verification only. No remote branch was created, no pull request was opened, no merge or deployment occurred, and no Sanity content was read or modified. Build 03 ancestry, compiler fixtures, compiler goldens, language semantics, save/recovery protections, and loopback security boundaries were preserved. Build 05 was not started.
+
+## Focus restoration correction
+
+Reviewed revision `338add7468d9d52656c2d59fc54a50b4c155f91c` on [PR #28](https://github.com/Bibleberry/BerryMark/pull/28).
+
+- Before the correction, the new Chromium regression failed at the focus assertion immediately after structural Enter in the second CB1. The new paragraph shared its local focus key with a paragraph in the first CB1.
+- After the correction, the regression checks paragraph and list-item focus, insertion at the restored caret, rich-text type changes and removal, and focus and caret through compilation preflight. The Scripture translation field appears at the top level and in both nested Scripture items. The test verifies restoration in the second nested item.
+- Applying the second CB1 and saving through the picker harness produces an exact full-manuscript match. The expected bytes change only that block.
+- Test environment was Debian 13 with Node 24.22.3, npm 11.19.1, headless Chromium 156.0.8078.79, and Playwright 1.65.1.
+- The complete Node suite passed 280/280 with `node --test`. The complete Chromium suite passed 27/27 with `BERRYMARK_CHROMIUM_PATH=/usr/bin/chromium npm run test:browser`. Existing diagnostic navigation, shortcuts, screen selection, scroll preservation, and draft retention regressions passed. `git diff --check` passed.

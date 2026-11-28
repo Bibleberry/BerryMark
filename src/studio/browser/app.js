@@ -83,20 +83,33 @@ function currentFocusToken() {
   const active = document.activeElement
   if (!active || active === document.body) return null
   if (active.id) return { id: active.id }
-  if (active.dataset.focusKey) {
-    return {
-      focusKey: active.dataset.focusKey,
-      ...(active.matches('[data-rich-inline]') ? { richOffset: richCaretOffset(active) } : {})
-    }
+  if (!active.dataset.focusKey) return null
+  const blockId = active.closest('.block-editor')?.dataset.blockId
+  const token = { blockId, focusKey: active.dataset.focusKey }
+  if (active.matches('[data-rich-inline]')) token.richOffset = richCaretOffset(active)
+  if (active.selectionStart != null) {
+    token.fieldSelection = [active.selectionStart, active.selectionEnd, active.selectionDirection]
   }
-  return null
+  return token
 }
 
 function restoreFocus(token) {
   if (!token) return null
-  const target = token.id ? byId(token.id) : [...document.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === token.focusKey)
+  let target = token.id ? byId(token.id) : null
+  if (token.blockId) {
+    const article = [...byId('block-list').children].find(node => node.dataset.blockId === token.blockId)
+    if (!article) return null
+    target = article.dataset.focusKey === token.focusKey ? article
+      : [...article.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === token.focusKey)
+  } else if (token.focusKey) {
+    target = [...document.querySelectorAll('[data-focus-key]')].find(node =>
+      node.dataset.focusKey === token.focusKey && !node.closest('.block-editor'))
+  }
   target?.focus({ preventScroll: true })
-  if (target?.matches('[data-rich-inline]')) restoreRichCaret(target, token.richOffset ?? 0)
+  if (target && document.activeElement === target) {
+    if (target.matches('[data-rich-inline]')) restoreRichCaret(target, token.richOffset ?? 0)
+    if (token.fieldSelection) target.setSelectionRange(...token.fieldSelection)
+  }
   return target ?? null
 }
 
@@ -172,7 +185,7 @@ function selectScreen(id) {
   if (!state.document?.screens.some(screen => screen.id === id)) return
   captureActiveBlockDraft()
   state.selectedScreenId = id
-  state.focusAfterRender = `screen:${id}:select`
+  state.focusAfterRender = { focusKey: `screen:${id}:select` }
   state.revealFocusAfterRender = false
   render()
 }
@@ -185,9 +198,12 @@ function navigateToDiagnostic(target) {
   const located = findBlock(target.blockId)
   if (!located) return
   state.selectedScreenId = located.screen.id
-  state.focusAfterRender = target.nestedId
-    ? `nested:${target.nestedId}:first`
-    : target.section ? `section:${target.section}:title` : `block:${target.blockId}:apply`
+  state.focusAfterRender = {
+    blockId: target.blockId,
+    focusKey: target.nestedId
+      ? `nested:${target.nestedId}:first`
+      : target.section ? `section:${target.section}:title` : 'apply'
+  }
   render()
   const article = [...byId('block-list').querySelectorAll('.content-block')].find(node => node.dataset.blockId === target.blockId)
   article?.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -515,7 +531,7 @@ function render() {
   const revealFocus = state.revealFocusAfterRender
   state.focusAfterRender = null
   state.revealFocusAfterRender = false
-  const focused = pendingFocus ? restoreFocus({ focusKey: pendingFocus }) : null
+  const focused = restoreFocus(pendingFocus)
   if (focused && revealFocus) focused.scrollIntoView({ block: 'nearest' })
   const nextDocumentId = document?.id ?? null
   const nextScreenId = selected?.id ?? null
@@ -937,7 +953,7 @@ async function submitBlock(event) {
       })
       state.document = response
       state.selectedScreenId = screen.id
-      state.focusAfterRender = `block:${response.result}`
+      state.focusAfterRender = { blockId: response.result, focusKey: 'block' }
       state.revealFocusAfterRender = true
       state.hostDiagnostics = []
       showNotice(`${type} added ${context.position === 'append' ? 'at the end of the screen' : `${context.position} ${context.anchorId}`} with stable semantic ID ${response.result}. Populate it and Apply its changes; incomplete working states are allowed.`, 'success')
@@ -974,7 +990,7 @@ async function applyBlock(article) {
       state.document = response
       state.blockDrafts.delete(id)
       state.hostDiagnostics = []
-      state.focusAfterRender = `block:${id}:apply`
+      state.focusAfterRender = { blockId: id, focusKey: 'apply' }
       showNotice(`Applied ${operations.length} atomic Content Block ${operations.length === 1 ? 'operation' : 'operations'}. Save to write them to the manuscript.`, 'success')
     } catch (error) {
       if (error.status === 409) {
@@ -1008,7 +1024,7 @@ async function duplicateBlock(id) {
       })
       state.document = response
       state.selectedScreenId = located.screen.id
-      state.focusAfterRender = `block:${response.result}`
+      state.focusAfterRender = { blockId: response.result, focusKey: 'block' }
       state.revealFocusAfterRender = true
       state.hostDiagnostics = []
       const scriptureReset = ['CB2', 'CB8'].includes(located.block.type)
@@ -1027,7 +1043,7 @@ async function moveBlock(id, destinationScreenId, index) {
     try {
       state.document = await studioApi.mutate(state.document, 'block.move', { id, destinationScreenId, index })
       state.selectedScreenId = destinationScreenId
-      state.focusAfterRender = `block:${id}:apply`
+      state.focusAfterRender = { blockId: id, focusKey: 'apply' }
       showNotice('Content Block order updated. Its semantic ID and compiler key are unchanged.', 'success')
     } catch (error) {
       showNotice(meaningfulFileError(error), 'error')
@@ -1043,7 +1059,7 @@ async function removeBlock(id) {
     try {
       state.document = await studioApi.mutate(state.document, 'block.remove', { id })
       state.blockDrafts.delete(id)
-      state.focusAfterRender = 'add-block-button'
+      state.focusAfterRender = { focusKey: 'add-block-button' }
       showNotice('Content Block removed from the working document. Save to write the change.', 'success')
     } catch (error) {
       showNotice(meaningfulFileError(error), 'error')
@@ -1065,7 +1081,7 @@ function rebaseBlockDraft(id, decision) {
     draft.rebaseDigest = digest
     draft.rebaseResolutions = resolutions
     draft.rebaseConflicts = conflicts
-    state.focusAfterRender = `block:${id}:conflict`
+    state.focusAfterRender = { blockId: id, focusKey: 'conflict' }
     render()
     showNotice('Choose how to resolve each overlapping change before applying the draft.', 'error')
     return
@@ -1080,7 +1096,7 @@ function rebaseBlockDraft(id, decision) {
   draft.rebaseResolutions = new Map()
   draft.dirty = !sameEditorValue(data, current)
   if (!draft.dirty) state.blockDrafts.delete(id)
-  state.focusAfterRender = `block:${id}:apply`
+  state.focusAfterRender = { blockId: id, focusKey: 'apply' }
   render()
   showNotice(draft.dirty
     ? 'Draft rebased. Untouched fields now show their current values. Review and apply the remaining edits.'
@@ -1245,7 +1261,7 @@ byId('block-list').addEventListener('click', async event => {
   if (action === 'block-remove') return removeBlock(id)
   if (action === 'reset-draft') {
     state.blockDrafts.delete(id)
-    state.focusAfterRender = `block:${id}:apply`
+    state.focusAfterRender = { blockId: id, focusKey: 'apply' }
     render()
     return
   }
@@ -1270,7 +1286,7 @@ byId('block-list').addEventListener('click', async event => {
   if (!draft) return
   const focus = applyLocalEditorAction(article, draft.data, control)
   draft.dirty = true
-  state.focusAfterRender = focus
+  state.focusAfterRender = focus ? { blockId: id, focusKey: focus } : null
   render()
 })
 byId('block-list').addEventListener('input', event => {
@@ -1295,7 +1311,8 @@ byId('block-list').addEventListener('change', event => {
     const draft = captureBlockDraft(article, { force: true })
     const row = event.target.closest('.rich-block')
     const region = event.target.closest('[data-rich-region]').dataset.richRegion
-    state.focusAfterRender = changeRichBlockType(draft.data, region, Number(row.dataset.richBlockIndex), event.target.value)
+    const focusKey = changeRichBlockType(draft.data, region, Number(row.dataset.richBlockIndex), event.target.value)
+    state.focusAfterRender = { blockId: article.dataset.blockId, focusKey }
     draft.dirty = true
     render()
   }
@@ -1327,7 +1344,7 @@ byId('block-list').addEventListener('keydown', event => {
     const focus = splitRichAtSelection(article, draft.data, editable)
     if (focus) {
       draft.dirty = true
-      state.focusAfterRender = focus
+      state.focusAfterRender = { blockId: article.dataset.blockId, focusKey: focus }
       render()
     }
     return
