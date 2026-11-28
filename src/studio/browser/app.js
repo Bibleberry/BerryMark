@@ -60,6 +60,10 @@ function hasUnappliedDrafts() {
   return Boolean(state.metadataDraft || hasUnappliedBlockDrafts())
 }
 
+function updateGlobalDraftIndicator() {
+  byId('draft-indicator').hidden = !hasUnappliedDrafts()
+}
+
 function findBlock(id) {
   for (const screen of state.document?.screens ?? []) {
     const block = screen.blocks.find(item => item.id === id)
@@ -125,13 +129,19 @@ function positionKey(documentId, screenId) {
 }
 
 function showNotice(message, kind = 'info') {
+  const notice = byId('notice')
   byId('notice-text').textContent = message
-  byId('notice').dataset.kind = kind
-  byId('notice').hidden = false
+  notice.dataset.kind = kind
+  notice.setAttribute('role', kind === 'error' ? 'alert' : 'status')
+  notice.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite')
+  notice.hidden = false
 }
 
 function clearNotice() {
-  byId('notice').hidden = true
+  const notice = byId('notice')
+  notice.hidden = true
+  notice.setAttribute('role', 'status')
+  notice.setAttribute('aria-live', 'polite')
   byId('notice-text').textContent = ''
 }
 
@@ -235,6 +245,7 @@ function updateDraftIndicators(article, draft) {
   const note = article.querySelector('.block-draft-note')
   if (note && draft?.dirty) note.textContent = `Unapplied edits · based on revision ${draft.baseRevision}. Apply commits this block as one atomic group.`
   if (note && !draft?.dirty) note.textContent = 'Edit fields locally, then Apply. Saving the manuscript remains a separate action.'
+  updateGlobalDraftIndicator()
 }
 
 function renderPreflight() {
@@ -308,6 +319,24 @@ function renderScreens() {
   })
 }
 
+function renderBlockJump(screen) {
+  const select = byId('block-jump')
+  const blocks = screen?.blocks ?? []
+  select.replaceChildren()
+  const placeholder = document.createElement('option')
+  placeholder.value = ''
+  placeholder.textContent = blocks.length ? 'Choose a Content Block…' : 'No Content Blocks'
+  select.append(placeholder)
+  blocks.forEach((block, index) => {
+    const option = document.createElement('option')
+    option.value = block.id
+    option.textContent = `Block ${index + 1} of ${blocks.length} · ${BLOCK_NAMES[block.type] ?? block.type} · ${block.id}`
+    select.append(option)
+  })
+  select.value = ''
+  select.disabled = !blocks.length || state.busy
+}
+
 const metadataControls = ['challenge-title', 'challenge-slug', 'challenge-type', 'summary-state', 'challenge-summary']
 
 function readMetadataForm() {
@@ -318,6 +347,7 @@ function updateMetadataDraft() {
   const form = readMetadataForm()
   state.metadataDraft = metadataControls.some(id => form[id] !== state.metadataBaseline[id]) ? form : null
   byId('metadata-draft-note').hidden = !state.metadataDraft
+  updateGlobalDraftIndicator()
 }
 
 function renderMetadata() {
@@ -425,6 +455,7 @@ function render() {
   byId('no-screen-view').hidden = !document || Boolean(selected)
   byId('document-name').textContent = document?.filename ?? 'No document open'
   byId('unsaved-indicator').hidden = !isDirty()
+  updateGlobalDraftIndicator()
   byId('save-button').disabled = !document || state.busy
   byId('save-as-button').disabled = !document || state.busy
   byId('new-button').disabled = state.busy
@@ -450,6 +481,7 @@ function render() {
   byId('validation-summary').querySelector('.status-symbol').textContent = { empty: '—', valid: '✓', incomplete: '!', unsupported: '×' }[status]
 
   renderScreens()
+  renderBlockJump(selected)
   if (document && selected) {
     const index = document.screens.indexOf(selected)
     byId('screen-position').textContent = `Screen ${index + 1} of ${document.screens.length} · ${selected.blocks.length} Content ${selected.blocks.length === 1 ? 'Block' : 'Blocks'}`
@@ -1123,6 +1155,16 @@ byId('edit-screen-button').addEventListener('click', () => openScreenDialog('edi
 byId('add-block-button').addEventListener('click', openAddBlockDialog)
 byId('empty-add-block').addEventListener('click', openAddBlockDialog)
 byId('block-form').addEventListener('submit', submitBlock)
+byId('block-jump').addEventListener('change', event => {
+  const id = event.target.value
+  event.target.value = ''
+  if (!id) return
+  captureActiveBlockDraft()
+  const article = [...byId('block-list').querySelectorAll('.content-block')].find(node => node.dataset.blockId === id)
+  if (!article) return
+  article.focus({ preventScroll: true })
+  article.scrollIntoView({ block: 'start' })
+})
 byId('link-form').addEventListener('submit', event => {
   event.preventDefault()
   finishRichLink(false)

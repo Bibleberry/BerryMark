@@ -31,14 +31,15 @@
       <div class="document-identity">
         <span class="document-name" id="document-name">No document open</span>
         <span class="unsaved-indicator" id="unsaved-indicator" hidden>Unsaved changes</span>
+        <span class="draft-indicator" id="draft-indicator" title="Local edits have not been applied to the working document and are not included in a manuscript save." hidden>Unapplied drafts</span>
       </div>
-      <div class="validation-summary" id="validation-summary" data-status="empty">
+      <div class="validation-summary" id="validation-summary" data-status="empty" role="status" aria-live="polite" aria-atomic="true">
         <span class="status-symbol" aria-hidden="true">—</span>
         <span id="validation-text">No document</span>
       </div>
     </header>
 
-    <div class="notice" id="notice" role="status" aria-live="polite" hidden>
+    <div class="notice" id="notice" role="status" aria-live="polite" aria-atomic="true" hidden>
       <span id="notice-text"></span>
       <button type="button" id="dismiss-notice" aria-label="Dismiss message">Dismiss</button>
     </div>
@@ -89,6 +90,13 @@
               <button type="button" class="button button-secondary" id="edit-screen-button">Edit screen</button>
             </div>
           </header>
+          <nav class="block-jump" id="block-jump-navigation" aria-label="Content Block navigation">
+            <label for="block-jump">Jump to Content Block</label>
+            <select id="block-jump" disabled>
+              <option value="">No Content Blocks</option>
+            </select>
+            <p>Focus and reveal a block without changing or discarding unapplied drafts.</p>
+          </nav>
           <section class="preflight-panel" id="preflight-panel" hidden aria-labelledby="preflight-title">
             <div>
               <h2 id="preflight-title">Read-only compilation preflight</h2>

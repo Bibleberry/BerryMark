@@ -486,3 +486,96 @@ test('keyboard screen/block navigation and applied history preserve drafts, focu
   expect(await page.evaluate(() => globalThis.scrollY)).toBe(before)
   await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic unapplied prayer draft')
 })
+
+
+test('block jump, global drafts, live regions, and sticky panels support long desktop authoring', async ({ page }) => {
+  await openFixture(page)
+  const jump = page.locator('#block-jump')
+  await expect(jump.locator('option')).toHaveCount(10)
+  await expect(page.locator('#draft-indicator')).toBeHidden()
+  await expect(page.locator('#validation-summary')).toHaveAttribute('role', 'status')
+  await expect(page.locator('#validation-summary')).toHaveAttribute('aria-live', 'polite')
+  await expect(page.locator('#validation-summary')).toHaveAttribute('aria-atomic', 'true')
+
+  const prayer = page.locator('[data-block-id="compiler-prayer"]')
+  await fillPath(prayer, 'text', 'Synthetic prayer retained during direct navigation')
+  await expect(page.locator('#draft-indicator')).toBeVisible()
+  await jump.selectOption('compiler-prayer')
+  await expect(prayer).toBeFocused()
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic prayer retained during direct navigation')
+  expect(await prayer.evaluate(node => node.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0)
+  expect(await prayer.evaluate(node => node.getBoundingClientRect().top)).toBeLessThan(1000)
+  expect(await page.evaluate(() => globalThis.scrollY)).toBeGreaterThan(0)
+
+  const panels = await page.evaluate(() => ['.screen-navigator', '.inspector'].map(selector => {
+    const panel = document.querySelector(selector)
+    const rect = panel.getBoundingClientRect()
+    return { position: getComputedStyle(panel).position, top: rect.top, bottom: rect.bottom }
+  }))
+  for (const panel of panels) {
+    expect(panel.position).toBe('sticky')
+    expect(panel.top).toBe(0)
+    expect(panel.bottom).toBeGreaterThan(0)
+  }
+
+  await jump.selectOption('compiler-rich-teaching')
+  const teaching = page.locator('[data-block-id="compiler-rich-teaching"]')
+  await expect(teaching).toBeFocused()
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic prayer retained during direct navigation')
+  await teaching.locator('[data-editor-action="rich-format"][data-format="link"]').first().click()
+  await expect(page.locator('#notice')).toHaveAttribute('role', 'alert')
+  await expect(page.locator('#notice')).toHaveAttribute('aria-live', 'assertive')
+  await page.locator('#dismiss-notice').click()
+  await expect(page.locator('#notice')).toHaveAttribute('role', 'status')
+  await expect(page.locator('#notice')).toHaveAttribute('aria-live', 'polite')
+
+  await applyBlock(page, prayer)
+  await expect(page.locator('#draft-indicator')).toBeHidden()
+  await expect(page.locator('#notice')).toHaveAttribute('role', 'status')
+  await page.locator('#challenge-title').fill('Synthetic metadata draft')
+  await expect(page.locator('#draft-indicator')).toBeVisible()
+  await page.locator('#challenge-title').fill('BM-TEST Complete Compiler Fixture')
+  await expect(page.locator('#draft-indicator')).toBeHidden()
+})
+
+test('narrow authoring keeps nested controls, rich lists, drafts, and dialogs within the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await openFixture(page)
+  const prayer = page.locator('[data-block-id="compiler-prayer"]')
+  await fillPath(prayer, 'text', 'Synthetic mobile prayer draft')
+  await expect(page.locator('#draft-indicator')).toBeVisible()
+
+  const jump = page.locator('#block-jump')
+  await jump.selectOption('compiler-study')
+  const study = page.locator('[data-block-id="compiler-study"]')
+  await expect(study).toBeFocused()
+  const nestedButtons = study.locator('.nested-item-heading .inline-controls .button')
+  expect(await nestedButtons.count()).toBeGreaterThan(0)
+  for (const button of await nestedButtons.all()) {
+    const box = await button.boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(375)
+    expect(box.height).toBeGreaterThanOrEqual(44)
+  }
+
+  await jump.selectOption('compiler-rich-teaching')
+  const listRemove = page.locator('[data-block-id="compiler-rich-teaching"] .rich-list-item > .button').first()
+  const listBox = await listRemove.boundingBox()
+  expect(listBox.x).toBeGreaterThanOrEqual(0)
+  expect(listBox.x + listBox.width).toBeLessThanOrEqual(375)
+  expect(listBox.height).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true)
+  expect(await page.locator('.screen-navigator').evaluate(node => getComputedStyle(node).position)).toBe('static')
+  expect(await page.locator('.inspector').evaluate(node => getComputedStyle(node).position)).toBe('static')
+  expect(await page.locator('#screen-list').evaluate(node => getComputedStyle(node).overflowY)).toBe('auto')
+
+  await page.locator('#add-block-button').click()
+  await expect(page.locator('#block-dialog')).toBeVisible()
+  await expect(page.locator('#block-type')).toBeFocused()
+  await page.locator('#block-type').press('Escape')
+  await expect(page.locator('#block-dialog')).not.toBeVisible()
+  await expect(page.locator('#add-block-button')).toBeFocused()
+  await expect(prayer.locator('[data-path="text"]')).toHaveValue('Synthetic mobile prayer draft')
+  await expect(page.locator('#draft-indicator')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true)
+})
