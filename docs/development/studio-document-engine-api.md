@@ -1,6 +1,6 @@
 # BerryMark Studio Build 01 — Document Engine API
 
-**Status:** Implemented source-preserving Build 01 API
+**Status:** Implemented source-preserving engine API, originally delivered in Build 01 and extended through Build 04. This document covers the engine boundary, not the full Studio application. For the current browser/server integration, see [Build 04 application architecture](studio-application-architecture.md) and [author workflow](studio-browser-application.md).
 **Module:** `src/studio/document-engine.js`
 **Boundary:** Strings and immutable-by-copy values only. No graphical interface, filesystem access, network access, Sanity mutation, import, approval transfer, or publication behavior.
 
@@ -204,7 +204,7 @@ On a filesystem that cannot create npm executable symlinks, use `npm_config_bin_
 
 ## Deliberate limitations
 
-- No Build 02 UI, browser file handling, storage adapter, graphical framework, or server is included.
+- The engine itself does not own UI, browser file handling or storage; the subsequent Studio application provides those capabilities through separate host layers. See [application architecture](studio-application-architecture.md) and [save/recovery contract](studio-review-companion.md).
 - No BerryMark grammar, parser diagnostics, compiler goldens, Sanity schema, or integration behavior is changed.
 - The parser AST remains semantic rather than lossless; unchanged source is never regenerated from it.
 - Mixed existing line endings are preserved. New text uses the first detected newline convention.
