@@ -1,5 +1,7 @@
 # BerryMark Studio Build 04 — Implementation and Verification Record
 
+**Record scope:** The original delivery results below are historical, not a statement that Build 04 is still local-only. [PR #28](https://github.com/Bibleberry/BerryMark/pull/28) merged the corrected Build 04 on November 28, 2026; see the [focus correction](#focus-restoration-correction), [accepted successor handoff](studio-build-04-handoff.md) and [post-merge CI](https://github.com/Bibleberry/BerryMark/actions/runs/46195123037). Preserve the distinction between the original, integrated and final corrected-candidate runs.
+
 - **Date:** 2026-11-29
 - **Branch:** `feature/studio-authoring-experience`
 - **Build 03 baseline:** `710ca5133e0db06b47acd0dd32a17afaf71d5141`
