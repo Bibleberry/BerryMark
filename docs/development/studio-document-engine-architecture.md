@@ -1,6 +1,6 @@
 # BerryMark Studio Build 01 — Document Engine Architecture
 
-**Status:** Build 01 implementation contract
+**Status:** Historical Build 01 engine implementation contract; the source-preservation boundary remains foundational. Subsequent Studio builds add the browser/server host, file save/recovery and graphical authoring. For the current application, see [Build 04 architecture](studio-application-architecture.md), [engine API and safe duplication](studio-document-engine-api.md) and [save/recovery contract](studio-review-companion.md).
 **Scope:** Source-preserving programmatic editing only; no graphical application, server, filesystem abstraction, Sanity connection, import, or publication behavior
 
 ## Decision
