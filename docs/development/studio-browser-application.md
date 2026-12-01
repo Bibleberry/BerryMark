@@ -2,6 +2,8 @@
 
 Build 04 is a local Chromium application for sustained graphical manuscript authoring, rich-text and keyboard productivity, screen and Content Block organization, exact applied-session history, read-only compilation preflight, and source-safe saving. It does not replace the `.berry.md` manuscript with a database or another authoring format.
 
+**Current baseline:** [Build 04 merged PR #28](https://github.com/Bibleberry/BerryMark/pull/28). The target browsers below are intended for interactive use; automated Chromium results do not establish native picker, browser-to-disk, macOS shortcut, screen-reader, or actual author qualification. See the [successor handoff](studio-build-04-handoff.md) for remaining checks and the development suspension.
+
 ## Requirements
 
 - Node.js 22 is recommended. The package supports Node.js 20 or newer.
@@ -137,7 +139,7 @@ CB1, CB4 left/right bodies, and CB8 bodies use the server-provided rich-text pro
 - Representable line breaks, plain-text paste, and safe DOM text insertion.
 - Keyboard-navigable formatting toolbars with pressed-state formatting feedback and selection/caret restoration across local rerenders.
 
-The browser edits only a transient graphical model. It does not parse or serialize BerryMark source. Server-side projection and serialization remain the sole rich-text boundary. A link can span ordinary, bold, and italic text, including spaces between them. Studio verifies that edited rich text reparses with the same text, marks, links, and structure. If Markdown cannot represent the edit, such as a paragraph beginning with four ASCII spaces, Apply rejects the entire group and keeps the draft for revision.
+The browser edits only a transient graphical model. It does not parse or serialize BerryMark source. Server-side projection and serialization remain the sole rich-text boundary. A link can span ordinary, bold, and italic text, including spaces between them. Studio verifies that edited rich text reparses with the same text, marks, links, and structure. If Markdown cannot represent the edit, such as a paragraph beginning with four ASCII spaces, Apply rejects the entire group and keeps the draft for revision. Documented Build 04 rejection cases also include an interior empty paragraph, adjacent same-kind lists submitted as separate blocks, and a bold span ending in a marked space. Revise the draft rather than expecting silent normalization; see the [verification record](studio-build-04-verification.md) and [handoff](studio-build-04-handoff.md).
 
 Nested/task/loose/multi-block lists, ordered lists not starting at 1, multi-paragraph quotations, comments, code fences, HTML, images, level-one headings, ambiguous inline-code/mark combinations, and editorial-comment regions remain read-only so applying another edit cannot normalize or discard them.
 
