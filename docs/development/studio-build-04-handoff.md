@@ -1,5 +1,7 @@
 # BerryMark Studio Build 04 — Implementation and Successor Handoff
 
+**Current accepted position (November 30, 2026):** [PR #28](https://github.com/Bibleberry/BerryMark/pull/28) merged November 28 at [`1a463cbdd370f4325fce813a7cf431933c332650`](https://github.com/Bibleberry/BerryMark/commit/1a463cbdd370f4325fce813a7cf431933c332650), with final reviewed candidate `200277f94bc823fb701bc2455a9d9303713bedf0` and successful [post-merge CI](https://github.com/Bibleberry/BerryMark/actions/runs/46195123037). Final corrected-candidate local verification recorded 280/280 Node and 27/27 Chromium tests passing; the earlier integrated and original delivery results below are distinct historical runs. [Owner-directed development suspension](https://github.com/Bibleberry/BerryMark/pull/28#issuecomment-7259434434) remains in force; Build 05 is not authorized. Use current accepted main when a successor assignment is authorized, not the original bundle or old PR branch.
+
 ## Repository position
 
 - Repository: `https://github.com/Bibleberry/BerryMark`
@@ -172,7 +174,7 @@ node --test
 BERRYMARK_CHROMIUM_PATH=/path/to/chromium npm run test:browser
 ```
 
-Compare the recovered HEAD with `3f6df12fec4656aaa903580d0eb01f801d725d18` before testing or distribution. For integrated continuation, fetch the Draft PR branch and verify it descends from the tested integration checkpoint.
+Compare the recovered HEAD with `3f6df12fec4656aaa903580d0eb01f801d725d18` before testing or distribution. For historical integrated-candidate recovery, use the final PR #28 head and merge commit identified in the current accepted position above. For future authorized implementation, fetch current accepted `main` and verify ancestry from the merged Build 04 baseline. Do not resume work on the historical PR branch.
 
 ## Known limitations and intentional exclusions
 
@@ -183,7 +185,7 @@ Compare the recovered HEAD with `3f6df12fec4656aaa903580d0eb01f801d725d18` befor
 - Native field undo and redo were verified while the same control stayed mounted. Native history is control-local and may reset when an editor is rebuilt. Applied history stores up to 100 exact session checkpoints.
 - Drafts and history are in-memory. The two save destinations are recoverable but not atomic as a pair.
 - No AI-assisted authoring, external services, hosting, database, accounts, collaboration, Sanity synchronization, authenticated Sanity operations, or publication actions were added.
-- Neither verification run used `plan:online` or `apply:draft`. GitHub Actions status is tracked separately on the Draft PR.
+- Neither verification run used `plan:online` or `apply:draft`. The original and integrated local runs do not establish hosted CI results; see the final PR #28 disposition and post-merge CI linked above.
 
 ## Build 05 successor responsibilities
 
@@ -194,7 +196,7 @@ Build 05 was **not started**. A later explicitly authorized assignment should:
 3. Conduct manual keyboard and screen-reader/accessibility review, including toolbar announcements, dialogs, live regions, focus order, zoom/reflow, and long-document navigation. Do not convert the current practical checks into a certification claim.
 4. Qualify long-manuscript responsiveness and browser-specific rich-text behavior on target machines without weakening source-fidelity or server-authority constraints.
 5. Resolve any target-platform or author-evaluation findings through small regression-tested changes on a newly authorized branch.
-6. Start from the reviewed Build 04 baseline once authorized. Build 03 acceptance and corrective integration are complete. General Administration reviews Build 04 and Aaron decides whether to merge it before successor implementation proceeds.
+6. Start from current accepted main containing the merged Build 04 baseline once explicitly authorized. Build 03 acceptance, corrective integration and the Build 04 merge are complete. General Administration retains the special-project independent review role; Aaron retains merge authorization. No Build 05 work is authorized by this record.
 
 Local crash recovery for unsaved manuscripts and unapplied drafts is a future investigation candidate only. The current interrupted-save recovery applies to the two save destinations.
 
